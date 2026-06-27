@@ -29,6 +29,7 @@ TGL_OBJ =
 OBJS = build\main.obj build\heap.obj build\sym.obj build\reader.obj \
        build\eval.obj build\print.obj build\prims.obj build\bignum.obj \
        build\native_io_win32.obj build\native_gfx_win32.obj \
+       build\gfx_raster.obj build\gfx_raster_prims.obj \
        build\pipe_win32.obj build\coro.obj build\ttf.obj \
        $(TGL_OBJ) $(FFI_OBJ)
 

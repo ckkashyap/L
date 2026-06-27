@@ -1,0 +1,20 @@
+; demos/vidraw/theme.l -- colors and visual constants.
+; Colors are (r g b); `setcol` applies one to the draw state.
+
+(de setcol (c) (sdl-color (car c) (cadr c) (caddr c)))
+
+(setq *c-bg*          (list 247 248 250))   ; canvas background
+(setq *c-grid*        (list 213 217 224))   ; minor grid dots
+(setq *c-grid-major*  (list 184 190 200))   ; major grid dots
+(setq *c-node-fill*   (list 255 255 255))   ; box fill
+(setq *c-node-border* (list  68  74  86))   ; box border
+(setq *c-node-sel*    (list  54 123 245))   ; selection accent (blue)
+(setq *c-node-text*   (list  28  32  40))   ; label text
+(setq *c-edge*        (list  96 104 118))   ; connector stroke
+(setq *c-accent*      (list  54 123 245))   ; previews / carets
+(setq *c-status-bg*   (list  27  31  39))   ; status bar background
+(setq *c-status-fg*   (list 223 227 233))   ; status bar text
+
+(setq *grid-base*  25)    ; base spacing of the dot grid (world units)
+(setq *node-rad*   10)    ; corner radius (world units)
+(setq *nudge-step* 25)    ; HJKL move step

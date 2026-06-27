@@ -20,7 +20,8 @@ endif
 LDFLAGS += -lm
 TARGET  = build/l
 SRCS    = src/main.c src/heap.c src/sym.c src/reader.c src/eval.c \
-          src/print.c src/prims.c src/bignum.c
+          src/print.c src/prims.c src/bignum.c \
+          src/gfx_raster.c src/gfx_raster_prims.c
 OBJS    = $(SRCS:src/%.c=build/%.o)
 
 # Platform-specific I/O and graphics (no libuv, no SDL)

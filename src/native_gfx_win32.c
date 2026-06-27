@@ -27,6 +27,7 @@ static BITMAPINFO g_bmi;
 static uint32_t  *g_pixels = NULL;   /* DIB pixels (XRGB8888, top-down) */
 static int        g_w = 0, g_h = 0;
 static COLORREF   g_color  = RGB(255,255,255);
+static int        g_canvas_mode = 0;   /* (sdl-canvas-mode) -- CPU-buffer frame */
 
 /* =========================================================================
  * Global font state
@@ -223,9 +224,21 @@ static Val prim_sdl_clear(Val args, Val env) {
 /* (sdl-present) -- blit offscreen to window */
 static Val prim_sdl_present(Val args, Val env) {
     (void)args; (void)env;
+    (void)g_canvas_mode;   /* on Win32 the DIB already holds the composed frame */
     if (!g_hdc || !g_memdc) return NIL_VAL;
     BitBlt(g_hdc, 0, 0, g_w, g_h, g_memdc, 0, 0, SRCCOPY);
     return NIL_VAL;
+}
+
+/* (sdl-canvas-mode on) -- declare that the whole frame is composed in the CPU
+ * pixel buffer (cross-platform, pure C). On Win32 the offscreen DIB already IS
+ * that buffer, so this only records intent: GDI clear/fill, the software text
+ * blitter, and the sdl-aa-* primitives all land in the same DIB that present
+ * blits. The X11 backend uses the flag to route drawing into its CPU buffer. */
+static Val prim_sdl_canvas_mode(Val args, Val env) {
+    (void)env;
+    g_canvas_mode = !IS_NIL(CAR(args));
+    return CAR(args);
 }
 
 /* (sdl-point x y) */
@@ -1319,6 +1332,18 @@ uint32_t *gfx_get_offscreen_pixels(int *w, int *h, int *stride_bytes) {
     return g_pixels; /* direct DIB section pointer */
 }
 
+/* Current draw colour as RGB (g_color is a COLORREF = 0x00BBGGRR). */
+void gfx_current_rgb(int *r, int *g, int *b) {
+    if (r) *r = GetRValue(g_color);
+    if (g) *g = GetGValue(g_color);
+    if (b) *b = GetBValue(g_color);
+}
+
+/* Flush batched GDI calls so direct writes to the DIB pixels see prior draws. */
+void gfx_flush_native(void) {
+    GdiFlush();
+}
+
 void gfx_mark_pixels_dirty(void) {
     /* DIB pixels are already in g_memdc via CreateDIBSection -- blit to screen */
     if (g_hdc && g_memdc)
@@ -1334,6 +1359,7 @@ void gfx_prims_register(void) {
     prim_register("sdl-color",       prim_sdl_color,       3, 3);
     prim_register("sdl-clear",       prim_sdl_clear,       0, 0);
     prim_register("sdl-present",     prim_sdl_present,     0, 0);
+    prim_register("sdl-canvas-mode", prim_sdl_canvas_mode, 1, 1);
     prim_register("sdl-point",       prim_sdl_point,       2, 2);
     prim_register("sdl-line",        prim_sdl_line,        4, 4);
     prim_register("sdl-rect",        prim_sdl_rect,        4, 4);
@@ -1349,6 +1375,7 @@ void gfx_prims_register(void) {
     prim_register("sdl-font-load",   prim_sdl_font_load,   2, 2);
     prim_register("sdl-text",        prim_sdl_text,        3, 3);
     prim_register("sdl-text-size",   prim_sdl_text_size,   1, 1);
+    gfx_raster_register();   /* sdl-aa-* antialiased primitives (shared C) */
     prim_register("audio-init",      prim_audio_init,      0, 0);
     prim_register("audio-tone",      prim_audio_tone,      3, 4);
     prim_register("audio-drums",     prim_audio_drums,     2, 2);
