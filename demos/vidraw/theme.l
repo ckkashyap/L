@@ -18,3 +18,14 @@
 (setq *grid-base*  25)    ; base spacing of the dot grid (world units)
 (setq *node-rad*   10)    ; corner radius (world units)
 (setq *nudge-step* 25)    ; HJKL move step
+(setq *node-gap*   40)    ; gap between a node and a directionally-created neighbour
+(setq *resize-step* 20)   ; SIZE-mode width/height step (world units)
+(setq *min-w*      40)    ; smallest node width  (world units)
+(setq *min-h*      30)    ; smallest node height (world units)
+
+; shape palette: number keys 1..5 in NORMAL mode pick one for the selection
+(setq *shapes* (list 'rect 'diamond 'ellipse 'parallelogram 'cylinder))
+(de shape-name (sh)
+  (cond ((eq sh 'rect) "rect") ((eq sh 'diamond) "diamond")
+        ((eq sh 'ellipse) "ellipse") ((eq sh 'parallelogram) "parallelogram")
+        ((eq sh 'cylinder) "cylinder") (T "rect")))

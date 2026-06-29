@@ -6,6 +6,7 @@
   (cond ((eq *mode* 'normal)  "NORMAL")
         ((eq *mode* 'box)     "BOX")
         ((eq *mode* 'connect) "CONNECT")
+        ((eq *mode* 'size)    "SIZE")
         ((eq *mode* 'command) "COMMAND")
         (T "?")))
 
@@ -17,9 +18,12 @@
                    "   " (str *zoom*) "%"
                    "   nodes:" (str (length *nodes*))
                    "  edges:"  (str (length *edges*))
+                   (if *sel* (pack (list "   " (shape-name (node-shape (find-node *nodes* *sel*))))) "")
                    (if *dirty* "   [+]" "")
                    (cond ((eq *mode* 'box)     "   -- type label, Enter to commit --")
-                         ((eq *mode* 'connect) "   -- Tab: target  Enter: link  Esc: cancel --")
+                         ((eq *mode* 'connect) "   -- hjkl/arrows pick  Tab cycle  Enter link  Esc cancel --")
+                         ((eq *mode* 'size)    "   -- hjkl resize  Enter/Esc done --")
+                         ((eq *mode* 'normal)  "   -- hjkl move  aAoO add  1-5 shape  s size  c link --")
                          (T "")))))))
 
 (de draw-status ()
@@ -63,15 +67,72 @@
       (setcol *c-node-text*)
       (sdl-text tx ty txt))))
 
+; ---- shapes (screen-space ints); fills via convex AA poly, strokes via AA poly ----
+(de iclamp (v lo hi) (max lo (min hi v)))
+(de poly-segs (rx ry) (iclamp (/ (max rx ry) 3) 10 40))  ; ellipse/cylinder smoothness
+
+; vertical half-extent of ellipse (rx,ry) at horizontal offset dx
+(de ell-y (rx ry dx)
+  (if (or (<= rx 0) (>= (abs dx) rx)) 0
+    (isqrt (/ (* (* ry ry) (- (* rx rx) (* dx dx))) (* rx rx)))))
+; half-ellipse arc sampled left->right; lower=T uses the bottom half
+(de arc-pts (cx cy rx ry lower n)
+  (let ((pts NIL) (i 0))
+    (while (<= i n)
+      (let* ((x (- (/ (* 2 rx i) n) rx)) (yo (ell-y rx ry x)))
+        (setq pts (append pts (list (+ cx x) (if lower (+ cy yo) (- cy yo))))))
+      (setq i (+ i 1)))
+    pts))
+(de rev-pairs (pts)
+  (let ((out NIL) (l pts))
+    (while l (setq out (append (list (car l) (cadr l)) out)) (setq l (cddr l)))
+    out))
+(de ellipse-poly (cx cy rx ry n)         ; full convex outline (top L->R, bottom R->L)
+  (append (arc-pts cx cy rx ry NIL n) (rev-pairs (arc-pts cx cy rx ry T n))))
+(de cylinder-poly (cx rx cyt cyb ry n)   ; convex silhouette: top dome + bottom dome
+  (append (arc-pts cx cyt rx ry NIL n) (rev-pairs (arc-pts cx cyb rx ry T n))))
+(de diamond-pts (sx sy sw sh)
+  (let ((mx (+ sx (/ sw 2))) (my (+ sy (/ sh 2))))
+    (list mx sy (+ sx sw) my mx (+ sy sh) sx my)))
+(de para-pts (sx sy sw sh)
+  (let ((sk (iclamp (/ sw 5) 6 (/ sw 2))))
+    (list (+ sx sk) sy (+ sx sw) sy (- (+ sx sw) sk) (+ sy sh) sx (+ sy sh))))
+
+(de fill-then-stroke (pts swd sel)
+  (setcol *c-node-fill*) (sdl-aa-fill-poly pts)
+  (if sel (setcol *c-node-sel*) (setcol *c-node-border*))
+  (sdl-aa-poly pts swd T))
+
+(de draw-rect-shape (sx sy sw sh swd sel)
+  (let ((r (max 2 (wlen->s *node-rad*))))
+    (setcol *c-node-fill*) (sdl-aa-fill-rect sx sy sw sh r)
+    (if sel (setcol *c-node-sel*) (setcol *c-node-border*))
+    (sdl-aa-rect sx sy sw sh r swd)))
+(de draw-ellipse-shape (sx sy sw sh swd sel)
+  (let* ((cx (+ sx (/ sw 2))) (cy (+ sy (/ sh 2)))
+         (rx (/ sw 2)) (ry (/ sh 2)))
+    (fill-then-stroke (ellipse-poly cx cy rx ry (poly-segs rx ry)) swd sel)))
+(de draw-cylinder-shape (sx sy sw sh swd sel)
+  (let* ((cx (+ sx (/ sw 2))) (rx (/ sw 2))
+         (ry (iclamp (/ sh 6) 4 (/ sh 3)))
+         (cyt (+ sy ry)) (cyb (- (+ sy sh) ry))
+         (n (poly-segs rx ry)) (sil (cylinder-poly cx rx cyt cyb ry n)))
+    (setcol *c-node-fill*) (sdl-aa-fill-poly sil)
+    (if sel (setcol *c-node-sel*) (setcol *c-node-border*))
+    (sdl-aa-poly sil swd T)
+    (sdl-aa-poly (arc-pts cx cyt rx ry T n) swd NIL)))   ; visible front rim
+
 (de draw-node (n)
   (let* ((sel (and *sel* (= (node-id n) *sel*)))
          (sx (w->sx (node-x n))) (sy (w->sy (node-y n)))
          (sw (wlen->s (node-w n))) (sh (wlen->s (node-h n)))
-         (r  (max 2 (wlen->s *node-rad*))))
-    (setcol *c-node-fill*)
-    (sdl-aa-fill-rect sx sy sw sh r)
-    (if sel (setcol *c-node-sel*) (setcol *c-node-border*))
-    (sdl-aa-rect sx sy sw sh r (if sel 3 2))
+         (swd (if sel 3 2)) (shape (node-shape n)))
+    (cond
+      ((eq shape 'diamond)       (fill-then-stroke (diamond-pts sx sy sw sh) swd sel))
+      ((eq shape 'parallelogram) (fill-then-stroke (para-pts sx sy sw sh) swd sel))
+      ((eq shape 'ellipse)       (draw-ellipse-shape sx sy sw sh swd sel))
+      ((eq shape 'cylinder)      (draw-cylinder-shape sx sy sw sh swd sel))
+      (T                         (draw-rect-shape sx sy sw sh swd sel)))
     (when (and (> sh 16) (> sw 24))
       (draw-label (node-text n) sx sy sw sh))))
 

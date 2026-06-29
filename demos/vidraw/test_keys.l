@@ -25,11 +25,16 @@
 (handle-key "=" 0) (check "zoom-in" (= *zoom* 125))
 (handle-key "0" 0) (check "zoom-reset" (= *zoom* 100))
 
-; pan (lowercase l => mod 0)
-(setq cx0 *cam-x*) (handle-key "L" 0) (check "pan-right" (> *cam-x* cx0))
+; hjkl navigates the selection when a node is selected (sel = 1 = read)
+(handle-key "L" 0) (check "sel-nav-right" (= *sel* 2))   ; 'l' -> node to the right (eval)
+(handle-key "H" 0) (check "sel-nav-left"  (= *sel* 1))   ; 'h' -> back to read
+; with nothing selected, hjkl pans instead
+(setq *sel* NIL) (setq cx0 *cam-x*) (handle-key "L" 0)
+(check "pan-when-no-sel" (> *cam-x* cx0)) (check "pan-keeps-no-sel" (null *sel*))
+(setq *sel* 1)                                           ; reselect for the create flow below
 
-; create a node -> box mode
-(handle-key "O" 0)                       ; 'o' lower (mod 0) -> downcase -> "o"
+; create a node below the selection (o) -> box mode
+(handle-key "O" 0)                       ; 'o' (mod 0) -> downcase -> "o" -> add below
 (check "create-count" (= (length *nodes*) 3))
 (check "box-mode" (eq *mode* 'box))
 (check "edit-set" (= *edit-id* 3))
@@ -75,5 +80,108 @@
 ; ":" then Escape cancels
 (handle-key ";" 1) (handle-key "Escape" 0)
 (check "cmd-escape" (eq *mode* 'normal))
+
+; connect-mode directional stepping: each press advances to the NEXT node that way
+(setq *mode* 'normal) (setq *connect-from* NIL) (setq *connect-to* NIL)
+; source S far left; a rightward row B C D for stepping; E sits below C
+(setq *nodes* (list (node-make 20 -400 -20 40 40 "S")
+                    (node-make 21    0 -20 40 40 "B")
+                    (node-make 22  120 -20 40 40 "C")
+                    (node-make 23  240 -20 40 40 "D")
+                    (node-make 24   60 160 40 40 "E")))
+(setq *edges* NIL) (setq *sel* 20) (setq *next-id* 25) (setq *next-eid* 1)
+(handle-key "C" 0)
+(check "cn-dir-mode" (eq *mode* 'connect))
+(check "cn-dir-from" (= *connect-from* 20))
+(setq *connect-to* 21)                                        ; start on B
+(handle-key "l" 0) (check "cn-step-1"    (= *connect-to* 22)) ; B -> C
+(handle-key "l" 0) (check "cn-step-2"    (= *connect-to* 23)) ; C -> D
+(handle-key "l" 0) (check "cn-step-end"  (= *connect-to* 23)) ; D -> edge, stays
+(handle-key "h" 0) (check "cn-step-back" (= *connect-to* 22)) ; D -> C
+(setq *connect-to* 22)
+(handle-key "j" 0) (check "cn-step-down" (= *connect-to* 24)) ; C -> E
+(handle-key "k" 0) (check "cn-step-up"   (not (= *connect-to* 24))) ; E -> above
+(setq *connect-to* 21) (handle-key "Tab" 0) (check "cn-tab-cycle" (= *connect-to* 22))
+(handle-key "Escape" 0) (check "cn-dir-esc" (eq *mode* 'normal))
+
+; ---- directional node creation (a left, A right, o below, O above) ----
+(setq *mode* 'normal) (setq *connect-from* NIL) (setq *connect-to* NIL)
+(setq *nodes* (list (node-make 30 0 0 100 60 "P")))      ; P center (50,30)
+(setq *edges* NIL) (setq *next-id* 31) (setq *sel* 30) (setq *dirty* NIL)
+(setq pcx (node-cx (find-node *nodes* 30))) (setq pcy (node-cy (find-node *nodes* 30)))
+(handle-key "A" 1)                                        ; shift+a -> "A" -> right
+(check "mk-right-box" (eq *mode* 'box))
+(check "mk-right-x"   (> (node-cx (find-node *nodes* *edit-id*)) pcx))
+(check "mk-right-y"   (= (node-cy (find-node *nodes* *edit-id*)) pcy))
+(handle-key "Escape" 0)
+(setq *sel* 30) (handle-key "A" 0)                        ; 'a' -> left
+(check "mk-left-x"    (< (node-cx (find-node *nodes* *edit-id*)) pcx))
+(check "mk-left-y"    (= (node-cy (find-node *nodes* *edit-id*)) pcy))
+(handle-key "Escape" 0)
+(setq *sel* 30) (handle-key "O" 0)                        ; 'o' -> below
+(check "mk-down-y"    (> (node-cy (find-node *nodes* *edit-id*)) pcy))
+(check "mk-down-x"    (= (node-cx (find-node *nodes* *edit-id*)) pcx))
+(handle-key "Escape" 0)
+(setq *sel* 30) (handle-key "O" 1)                        ; shift+o -> "O" -> above
+(check "mk-up-y"      (< (node-cy (find-node *nodes* *edit-id*)) pcy))
+(check "mk-up-x"      (= (node-cx (find-node *nodes* *edit-id*)) pcx))
+(handle-key "Escape" 0)
+
+; ---- hjkl selection navigation in all four directions; pan only when none ----
+(setq *mode* 'normal) (setq *connect-from* NIL) (setq *connect-to* NIL)
+(setq *nodes* (list (node-make 40 -20 -20 40 40 "C")
+                    (node-make 41 180 -20 40 40 "R")
+                    (node-make 42 -220 -20 40 40 "L")
+                    (node-make 43 -20 -220 40 40 "U")
+                    (node-make 44 -20 180 40 40 "D")))
+(setq *edges* NIL) (setq *next-id* 45)
+(setq *sel* 40) (handle-key "L" 0) (check "snav-right" (= *sel* 41))
+(setq *sel* 40) (handle-key "H" 0) (check "snav-left"  (= *sel* 42))
+(setq *sel* 40) (handle-key "K" 0) (check "snav-up"    (= *sel* 43))
+(setq *sel* 40) (handle-key "J" 0) (check "snav-down"  (= *sel* 44))
+(setq *sel* 40) (handle-key "Right" 0) (check "snav-arrow" (= *sel* 41))
+(setq *sel* NIL) (setq cx1 *cam-x*) (handle-key "L" 0)
+(check "snav-pan-nosel" (> *cam-x* cx1))
+
+; ---- shape selection (1-5), shape persistence, and SIZE mode ----
+(setq *mode* 'normal) (setq *connect-from* NIL) (setq *connect-to* NIL)
+(setq *nodes* (list (node-make 50 0 0 100 60 "N1") (node-make 51 240 0 100 60 "N2")))
+(setq *edges* NIL) (setq *next-id* 52) (setq *sel* 50) (setq *dirty* NIL) (setq *edit-id* NIL)
+(handle-key "2" 0) (check "shape-diamond" (eq (node-shape (find-node *nodes* 50)) 'diamond))
+(check "shape-dirty" *dirty*)
+(handle-key "5" 0) (check "shape-cylinder" (eq (node-shape (find-node *nodes* 50)) 'cylinder))
+(handle-key "1" 0) (check "shape-rect"     (eq (node-shape (find-node *nodes* 50)) 'rect))
+; shape survives a label edit and a move
+(handle-key "3" 0)                                            ; ellipse
+(setq *edit-id* 50) (setq *draft* "hello") (label-apply)
+(check "shape-after-label" (eq (node-shape (find-node *nodes* 50)) 'ellipse))
+(setq *edit-id* NIL) (handle-key "L" 1)                       ; nudge right
+(check "shape-after-nudge" (eq (node-shape (find-node *nodes* 50)) 'ellipse))
+; a directional sibling inherits the shape
+(setq *sel* 50) (handle-key "A" 1)                            ; new node to the right
+(check "create-inherits-shape" (eq (node-shape (find-node *nodes* *edit-id*)) 'ellipse))
+(handle-key "Escape" 0)
+; SIZE mode: 's' enters (needs a selection); hjkl resize about the centre
+(setq *sel* 50)
+(setq w0 (node-w (find-node *nodes* 50))) (setq h0 (node-h (find-node *nodes* 50)))
+(setq scx (node-cx (find-node *nodes* 50))) (setq scy (node-cy (find-node *nodes* 50)))
+(handle-key "s" 0) (check "size-mode-enter" (eq *mode* 'size))
+(handle-key "l" 0)
+(check "size-wider"    (= (node-w  (find-node *nodes* 50)) (+ w0 *resize-step*)))
+(check "size-center-x" (= (node-cx (find-node *nodes* 50)) scx))
+(handle-key "j" 0)
+(check "size-taller"   (= (node-h  (find-node *nodes* 50)) (+ h0 *resize-step*)))
+(check "size-center-y" (= (node-cy (find-node *nodes* 50)) scy))
+(handle-key "k" 0)
+(check "size-shorter"  (= (node-h  (find-node *nodes* 50)) h0))
+(handle-key "Return" 0) (check "size-mode-exit" (eq *mode* 'normal))
+; minimum clamp: hammer 'h' (narrower) past the floor -> stops at *min-w*
+(setq *sel* 50) (handle-key "s" 0)
+(handle-key "h" 0) (handle-key "h" 0) (handle-key "h" 0) (handle-key "h" 0)
+(handle-key "h" 0) (handle-key "h" 0) (handle-key "h" 0) (handle-key "h" 0)
+(check "size-min-w" (= (node-w (find-node *nodes* 50)) *min-w*))
+(handle-key "Escape" 0)
+; 's' with nothing selected stays in NORMAL
+(setq *sel* NIL) (handle-key "s" 0) (check "size-needs-sel" (eq *mode* 'normal))
 
 (println (pack (list "PASS=" (str *pass*) " FAIL=" (str *fail*))))

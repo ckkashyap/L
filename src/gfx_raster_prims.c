@@ -122,6 +122,23 @@ static Val prim_aa_poly(Val args, Val env) {
     return NIL_VAL;
 }
 
+/* (sdl-aa-fill-poly (x0 y0 x1 y1 ...)) -- filled convex polygon */
+static Val prim_aa_fill_poly(Val args, Val env) {
+    (void)env;
+    RbSurface s;
+    if (!rb_current_surface(&s)) return NIL_VAL;
+    int r, g, b; gfx_current_rgb(&r, &g, &b);
+    static double buf[RB_MAX_POLY * 2];
+    int n = 0;
+    Val lst = CAR(args);
+    while (IS_PAIR(lst) && n < RB_MAX_POLY * 2) {
+        buf[n++] = (double)rb_arg_int(CAR(lst));
+        lst = CDR(lst);
+    }
+    rb_aa_convex_fill(&s, buf, n / 2, r, g, b);
+    return NIL_VAL;
+}
+
 /* (sdl-aa-bezier x0 y0 cx cy x1 y1 width) -- quadratic */
 static Val prim_aa_bezier(Val args, Val env) {
     (void)env;
@@ -146,5 +163,6 @@ void gfx_raster_register(void) {
     prim_register("sdl-aa-disc",      prim_aa_disc,      3, 3);
     prim_register("sdl-aa-ring",      prim_aa_ring,      4, 4);
     prim_register("sdl-aa-poly",      prim_aa_poly,      3, 3);
+    prim_register("sdl-aa-fill-poly", prim_aa_fill_poly, 1, 1);
     prim_register("sdl-aa-bezier",    prim_aa_bezier,    7, 7);
 }

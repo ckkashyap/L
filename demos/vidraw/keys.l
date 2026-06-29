@@ -36,15 +36,53 @@
         (let ((pos (id-index ids *sel*)))
           (setq *sel* (car (nth (mod (+ pos dir) (length ids)) ids))))))))
 
+; nearest node toward (axis,dir) from node ref-id; skips ref-id and skip-id.
+; axis = 'x or 'y ; dir = +1 (right/down) or -1 (left/up). Perpendicular offset
+; is penalised 3x so the most-aligned nearest node wins. Returns an id or NIL.
+(de dir-pick (ref-id skip-id axis dir)
+  (let ((ref (find-node *nodes* ref-id)) (result NIL))
+    (when ref
+      (let ((rx (node-cx ref)) (ry (node-cy ref)) (best NIL) (bestcost 0))
+        (mapc (lambda (n)
+          (let ((nid (node-id n)))
+            (when (and (not (= nid ref-id)) (not (and skip-id (= nid skip-id))))
+              (let* ((dx (- (node-cx n) rx)) (dy (- (node-cy n) ry))
+                     (prim (if (eq axis 'x) dx dy))
+                     (perp (if (eq axis 'x) dy dx)))
+                (when (if (> dir 0) (> prim 0) (< prim 0))
+                  (let ((cost (+ (abs prim) (* 3 (abs perp)))))
+                    (when (or (null best) (< cost bestcost))
+                      (setq best nid) (setq bestcost cost))))))))
+          *nodes*)
+        (setq result best)))
+    result))
+; hjkl selection navigation: move *sel* to the next node in a direction.
+(de sel-nav (axis dir)
+  (when *sel* (let ((s (dir-pick *sel* NIL axis dir))) (when s (setq *sel* s)))))
+
 ; ---- node ops ----
-(de new-node ()
-  (let* ((wx (snap-val (s->wx (/ *win-w* 2)) *grid-base*))
-         (wy (snap-val (s->wy (/ *win-h* 2)) *grid-base*))
-         (id *next-id*))
+(de add-node-at (cx cy w h shape)
+  (let ((id *next-id*))
     (setq *next-id* (+ *next-id* 1))
-    (setq *nodes* (append *nodes* (list (node-make id (- wx 45) (- wy 23) 90 46 ""))))
+    (setq *nodes* (append *nodes* (list (node-make-shape id (- cx (/ w 2)) (- cy (/ h 2)) w h "" shape))))
     (setq *sel* id) (setq *edit-id* id) (setq *draft* "")
     (setq *mode* 'box) (setq *dirty* T)))
+(de new-node ()
+  (add-node-at (snap-val (s->wx (/ *win-w* 2)) *grid-base*)
+               (snap-val (s->wy (/ *win-h* 2)) *grid-base*) 90 46 'rect))
+; create a sibling adjacent to the selection (or a centred node if nothing is
+; selected): a=left  A=right  o=below  O=above. The new node inherits the source
+; size AND shape, and aligns on the perpendicular axis, *node-gap* between borders.
+(de new-node-dir (dir)
+  (let ((s (and *sel* (find-node *nodes* *sel*))))
+    (if (null s)
+      (new-node)
+      (let ((w (node-w s)) (h (node-h s)) (cx (node-cx s)) (cy (node-cy s)) (sh (node-shape s)))
+        (cond
+          ((eq dir 'left)  (add-node-at (- cx (+ w *node-gap*)) cy w h sh))
+          ((eq dir 'right) (add-node-at (+ cx (+ w *node-gap*)) cy w h sh))
+          ((eq dir 'up)    (add-node-at cx (- cy (+ h *node-gap*)) w h sh))
+          ((eq dir 'down)  (add-node-at cx (+ cy (+ h *node-gap*)) w h sh)))))))
 
 (de edit-sel ()
   (when *sel*
@@ -59,7 +97,7 @@
              (tw (car (sdl-text-size shown)))
              (w  (max 90 (+ tw 34))))
         (setq *nodes* (replace-node *nodes*
-          (node-make *edit-id* (node-x n) (node-y n) w (node-h n) *draft*)))))))
+          (node-make-shape *edit-id* (node-x n) (node-y n) w (node-h n) *draft* (node-shape n))))))))
 
 (de label-append (s) (setq *draft* (pack (list *draft* s))) (label-apply) (setq *dirty* T))
 (de label-backspace ()
@@ -83,6 +121,27 @@
         (setq *nodes* (replace-node *nodes* (node-with-pos n (+ (node-x n) dx) (+ (node-y n) dy))))
         (setq *dirty* T)))))
 
+; ---- shape + size ----
+(de set-shape (sh)
+  (when *sel*
+    (let ((n (find-node *nodes* *sel*)))
+      (when n
+        (setq *nodes* (replace-node *nodes* (node-with-shape n sh)))
+        (setq *dirty* T)))))
+(de enter-size () (when *sel* (setq *mode* 'size)))
+; resize the selection keeping its centre fixed; clamp to minimums, keep shape.
+(de resize-sel (dw dh)
+  (when *sel*
+    (let ((n (find-node *nodes* *sel*)))
+      (when n
+        (let* ((cx (node-cx n)) (cy (node-cy n))
+               (w (max *min-w* (+ (node-w n) dw)))
+               (h (max *min-h* (+ (node-h n) dh)))
+               (nx (- cx (/ w 2))) (ny (- cy (/ h 2))))
+          (setq *nodes* (replace-node *nodes*
+            (node-make-shape (node-id n) nx ny w h (node-text n) (node-shape n))))
+          (setq *dirty* T))))))
+
 ; ---- connect mode ----
 (de other-ids (from) (filter (lambda (i) (not (= i from))) (node-ids)))
 (de connect-start ()
@@ -95,6 +154,12 @@
     (when ids
       (let ((pos (id-index ids *connect-to*)))
         (setq *connect-to* (car (nth (mod (+ pos dir) (length ids)) ids)))))))
+; Step the connect target to the next node toward (axis,dir) from the current
+; target, so repeated presses keep advancing (h h h walks leftward, etc.).
+; The source node is skipped; no-op at the edge. Tab still cycles through all.
+(de connect-nav (axis dir)
+  (let ((to (dir-pick *connect-to* *connect-from* axis dir)))
+    (when to (setq *connect-to* to))))
 (de connect-cancel () (setq *mode* 'normal) (setq *connect-from* NIL) (setq *connect-to* NIL))
 (de connect-commit ()
   (when (and *connect-from* *connect-to* (not (= *connect-from* *connect-to*)))
@@ -121,17 +186,20 @@
 ; ---- per-mode dispatch ----
 (de key-normal (k)
   (cond
-    ((or (equal k "l") (equal k "Right")) (pan-screen 60 0))
-    ((or (equal k "h") (equal k "Left"))  (pan-screen -60 0))
-    ((or (equal k "j") (equal k "Down"))  (pan-screen 0 60))
-    ((or (equal k "k") (equal k "Up"))    (pan-screen 0 -60))
+    ((or (equal k "l") (equal k "Right")) (if *sel* (sel-nav 'x 1)  (pan-screen 60 0)))
+    ((or (equal k "h") (equal k "Left"))  (if *sel* (sel-nav 'x -1) (pan-screen -60 0)))
+    ((or (equal k "j") (equal k "Down"))  (if *sel* (sel-nav 'y 1)  (pan-screen 0 60)))
+    ((or (equal k "k") (equal k "Up"))    (if *sel* (sel-nav 'y -1) (pan-screen 0 -60)))
     ((or (equal k "=") (equal k "+"))     (zoom-in))
     ((or (equal k "-") (equal k "_"))     (zoom-out))
     ((equal k "0") (reset-view))
     ((equal k "f") (fit-all))
     ((or (equal k "Tab") (equal k "n")) (cycle-sel 1))
     ((equal k "N") (cycle-sel -1))
-    ((equal k "o") (new-node))
+    ((equal k "a") (new-node-dir 'left))
+    ((equal k "A") (new-node-dir 'right))
+    ((equal k "o") (new-node-dir 'down))
+    ((equal k "O") (new-node-dir 'up))
     ((or (equal k "i") (equal k "Return")) (edit-sel))
     ((or (equal k "d") (equal k "x")) (delete-sel))
     ((equal k "L") (nudge-sel *nudge-step* 0))
@@ -139,6 +207,12 @@
     ((equal k "J") (nudge-sel 0 *nudge-step*))
     ((equal k "K") (nudge-sel 0 (- 0 *nudge-step*)))
     ((equal k "c") (connect-start))
+    ((equal k "s") (enter-size))
+    ((equal k "1") (set-shape 'rect))
+    ((equal k "2") (set-shape 'diamond))
+    ((equal k "3") (set-shape 'ellipse))
+    ((equal k "4") (set-shape 'parallelogram))
+    ((equal k "5") (set-shape 'cylinder))
     ((equal k ":") (setq *mode* 'command) (setq *cmd-buf* ""))
     ((equal k "g") (setq *grid-on* (not *grid-on*)))
     ((equal k "q") (setq *running* NIL))
@@ -157,10 +231,24 @@
 (de key-connect (k)
   (cond
     ((equal k "Return") (connect-commit))
+    ((or (equal k "l") (equal k "Right")) (connect-nav 'x 1))
+    ((or (equal k "h") (equal k "Left"))  (connect-nav 'x -1))
+    ((or (equal k "j") (equal k "Down"))  (connect-nav 'y 1))
+    ((or (equal k "k") (equal k "Up"))    (connect-nav 'y -1))
     ((or (equal k "Tab") (equal k "n")) (connect-cycle 1))
     ((equal k "N") (connect-cycle -1))
     ((equal k "Escape") (connect-cancel))
     ((equal k "q") (connect-cancel))
+    (T NIL)))
+
+(de key-size (k)
+  (cond
+    ((or (equal k "l") (equal k "Right")) (resize-sel *resize-step* 0))
+    ((or (equal k "h") (equal k "Left"))  (resize-sel (- 0 *resize-step*) 0))
+    ((or (equal k "j") (equal k "Down"))  (resize-sel 0 *resize-step*))
+    ((or (equal k "k") (equal k "Up"))    (resize-sel 0 (- 0 *resize-step*)))
+    ((or (equal k "Return") (equal k "Escape") (equal k "s") (equal k "q"))
+       (setq *mode* 'normal))
     (T NIL)))
 
 (de key-command (k)
@@ -182,5 +270,6 @@
     (cond
       ((eq *mode* 'box)     (key-box tok))
       ((eq *mode* 'connect) (key-connect tok))
+      ((eq *mode* 'size)    (key-size tok))
       ((eq *mode* 'command) (key-command tok))
       (T                    (key-normal tok)))))

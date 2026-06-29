@@ -1,4 +1,6 @@
 (load "lib/string.l")
+(load "demos/vidraw/theme.l")
+(load "demos/vidraw/camera.l")
 (load "demos/vidraw/model.l")
 
 (setq *pass* 0)
@@ -58,5 +60,24 @@
        (nodes2 (replace-node nodes A2)))
   (check "replace x" (= (node-x (find-node nodes2 1)) 5))
   (check "replace y" (= (node-y (find-node nodes2 1)) 7)))
+
+; ---- shapes: default, setters preserve geometry, and shape-aware anchoring ----
+(check "shape-default-rect" (eq (node-shape A) 'rect))
+(setq D (node-with-shape A 'diamond))
+(check "with-shape"           (eq (node-shape D) 'diamond))
+(check "with-pos-keeps-shape" (eq (node-shape (node-with-pos D 5 7)) 'diamond))
+(check "with-text-keeps-shape"(eq (node-shape (node-with-text D "z")) 'diamond))
+(check "with-pos-x"           (= (node-x (node-with-pos D 5 7)) 5))
+; diamond anchor lands on the rhombus border:  |dx|*hh + |dy|*hw ~ hw*hh
+(let* ((p (node-anchor D 200 200))
+       (adx (abs (- (pt-x p) (node-cx D)))) (ady (abs (- (pt-y p) (node-cy D))))
+       (s (+ (* adx 30) (* ady 60))))
+  (check "diamond-on-border" (and (>= s (- 1800 200)) (<= s (+ 1800 200)))))
+; ellipse anchor lands on the ellipse:  adx^2*hh^2 + ady^2*hw^2 ~ hw^2*hh^2
+(setq Ee (node-with-shape A 'ellipse))
+(let* ((p (node-anchor Ee 200 200))
+       (adx (abs (- (pt-x p) (node-cx Ee)))) (ady (abs (- (pt-y p) (node-cy Ee))))
+       (s (+ (* (* adx adx) 900) (* (* ady ady) 3600))))
+  (check "ellipse-on-border" (and (>= s (- 3240000 360000)) (<= s (+ 3240000 360000)))))
 
 (println (pack (list "PASS=" (str *pass*) " FAIL=" (str *fail*))))

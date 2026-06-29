@@ -52,6 +52,10 @@ void rb_aa_ring(const RbSurface *s, double cx, double cy, double radius,
 /* `pts` is a flat array [x0,y0, x1,y1, ...] of `n` points. */
 void rb_aa_polyline(const RbSurface *s, const double *pts, int n,
                     double width, int closed, int r, int g, int b);
+/* Antialiased filled CONVEX polygon. `pts` is a flat array [x0,y0, ...] of `n`
+ * points; winding may be either direction. */
+void rb_aa_convex_fill(const RbSurface *s, const double *pts, int n,
+                       int r, int g, int b);
 void rb_aa_quad_bezier(const RbSurface *s, double x0, double y0, double cx, double cy,
                        double x1, double y1, double width, int r, int g, int b);
 

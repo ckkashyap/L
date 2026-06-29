@@ -211,6 +211,52 @@ void rb_aa_polyline(const RbSurface *s, const double *pts, int n,
                    pts[0], pts[1], width, r, g, b);
 }
 
+/* Filled convex polygon, antialiased. Coverage uses the convex SDF = max over
+ * edges of the signed distance to each edge's outward-facing supporting line.
+ * This is exact along the edges and only sub-pixel soft at the corners, which is
+ * exactly what an antialiased fill wants. Edge normals are oriented outward via
+ * the centroid, so the caller's winding direction does not matter. */
+void rb_aa_convex_fill(const RbSurface *s, const double *pts, int n,
+                       int r, int g, int b) {
+    if (!s || !s->px || !pts || n < 3) return;
+    double cxx = 0.0, cyy = 0.0;
+    for (int i = 0; i < n; i++) { cxx += pts[2 * i]; cyy += pts[2 * i + 1]; }
+    cxx /= n; cyy /= n;
+    double minxf = pts[0], maxxf = pts[0], minyf = pts[1], maxyf = pts[1];
+    for (int i = 1; i < n; i++) {
+        double X = pts[2 * i], Y = pts[2 * i + 1];
+        if (X < minxf) minxf = X;
+        if (X > maxxf) maxxf = X;
+        if (Y < minyf) minyf = Y;
+        if (Y > maxyf) maxyf = Y;
+    }
+    int minx = rb_clampi((int)floor(minxf - 1), 0, s->w - 1);
+    int maxx = rb_clampi((int)ceil(maxxf + 1), 0, s->w - 1);
+    int miny = rb_clampi((int)floor(minyf - 1), 0, s->h - 1);
+    int maxy = rb_clampi((int)ceil(maxyf + 1), 0, s->h - 1);
+    for (int yy = miny; yy <= maxy; yy++) {
+        for (int xx = minx; xx <= maxx; xx++) {
+            double px = xx + 0.5, py = yy + 0.5;
+            double d = -1e30;
+            for (int i = 0; i < n; i++) {
+                int j = (i + 1) % n;
+                double ax = pts[2 * i], ay = pts[2 * i + 1];
+                double bx = pts[2 * j], by = pts[2 * j + 1];
+                double nx = -(by - ay), ny = (bx - ax);
+                double len = sqrt(nx * nx + ny * ny);
+                if (len < 1e-9) continue;
+                nx /= len; ny /= len;
+                double mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
+                if (nx * (mx - cxx) + ny * (my - cyy) < 0.0) { nx = -nx; ny = -ny; }
+                double sd = nx * (px - ax) + ny * (py - ay);
+                if (sd > d) d = sd;
+            }
+            double cov = rb_cov(d);
+            if (cov > 0.0) rb_blend_px(s, xx, yy, r, g, b, cov);
+        }
+    }
+}
+
 void rb_aa_quad_bezier(const RbSurface *s, double x0, double y0, double cx, double cy,
                        double x1, double y1, double width, int r, int g, int b) {
     if (!s || !s->px) return;
