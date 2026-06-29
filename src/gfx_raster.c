@@ -215,21 +215,38 @@ void rb_aa_polyline(const RbSurface *s, const double *pts, int n,
  * edges of the signed distance to each edge's outward-facing supporting line.
  * This is exact along the edges and only sub-pixel soft at the corners, which is
  * exactly what an antialiased fill wants. Edge normals are oriented outward via
- * the centroid, so the caller's winding direction does not matter. */
+ * the centroid, so the caller's winding direction does not matter.
+ *
+ * Each edge's outward UNIT normal is computed ONCE (the only sqrt cost); the
+ * inner pixel loop is then pure multiply-add, with an early-out as soon as a
+ * pixel is proven outside -- so large zoomed-in shapes stay fast. */
 void rb_aa_convex_fill(const RbSurface *s, const double *pts, int n,
                        int r, int g, int b) {
     if (!s || !s->px || !pts || n < 3) return;
+    if (n > 512) n = 512;                       /* matches the L binding's cap */
     double cxx = 0.0, cyy = 0.0;
     for (int i = 0; i < n; i++) { cxx += pts[2 * i]; cyy += pts[2 * i + 1]; }
     cxx /= n; cyy /= n;
+    double enx[512], eny[512], eax[512], eay[512];   /* outward unit normal + base */
+    int m = 0;
     double minxf = pts[0], maxxf = pts[0], minyf = pts[1], maxyf = pts[1];
-    for (int i = 1; i < n; i++) {
-        double X = pts[2 * i], Y = pts[2 * i + 1];
-        if (X < minxf) minxf = X;
-        if (X > maxxf) maxxf = X;
-        if (Y < minyf) minyf = Y;
-        if (Y > maxyf) maxyf = Y;
+    for (int i = 0; i < n; i++) {
+        int j = (i + 1) % n;
+        double ax = pts[2 * i], ay = pts[2 * i + 1];
+        double bx = pts[2 * j], by = pts[2 * j + 1];
+        if (ax < minxf) minxf = ax;
+        if (ax > maxxf) maxxf = ax;
+        if (ay < minyf) minyf = ay;
+        if (ay > maxyf) maxyf = ay;
+        double nx = -(by - ay), ny = (bx - ax);
+        double len = sqrt(nx * nx + ny * ny);
+        if (len < 1e-9) continue;               /* skip degenerate edge */
+        nx /= len; ny /= len;
+        double mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
+        if (nx * (mx - cxx) + ny * (my - cyy) < 0.0) { nx = -nx; ny = -ny; }
+        enx[m] = nx; eny[m] = ny; eax[m] = ax; eay[m] = ay; m++;
     }
+    if (m < 3) return;
     int minx = rb_clampi((int)floor(minxf - 1), 0, s->w - 1);
     int maxx = rb_clampi((int)ceil(maxxf + 1), 0, s->w - 1);
     int miny = rb_clampi((int)floor(minyf - 1), 0, s->h - 1);
@@ -238,18 +255,12 @@ void rb_aa_convex_fill(const RbSurface *s, const double *pts, int n,
         for (int xx = minx; xx <= maxx; xx++) {
             double px = xx + 0.5, py = yy + 0.5;
             double d = -1e30;
-            for (int i = 0; i < n; i++) {
-                int j = (i + 1) % n;
-                double ax = pts[2 * i], ay = pts[2 * i + 1];
-                double bx = pts[2 * j], by = pts[2 * j + 1];
-                double nx = -(by - ay), ny = (bx - ax);
-                double len = sqrt(nx * nx + ny * ny);
-                if (len < 1e-9) continue;
-                nx /= len; ny /= len;
-                double mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
-                if (nx * (mx - cxx) + ny * (my - cyy) < 0.0) { nx = -nx; ny = -ny; }
-                double sd = nx * (px - ax) + ny * (py - ay);
-                if (sd > d) d = sd;
+            for (int k = 0; k < m; k++) {
+                double sd = enx[k] * (px - eax[k]) + eny[k] * (py - eay[k]);
+                if (sd > d) {
+                    d = sd;
+                    if (d >= 0.5) break;        /* outside: coverage already 0 */
+                }
             }
             double cov = rb_cov(d);
             if (cov > 0.0) rb_blend_px(s, xx, yy, r, g, b, cov);

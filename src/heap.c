@@ -2,7 +2,12 @@
  *
  * Design
  * ------
- * - g_cells[CELL_POOL_SIZE] is a static global array (~64 MB BSS).
+ * - g_cells points at a CELL_POOL_SIZE-cell pool.  On Windows the pool is
+ *   address-space *reserved* up front and committed incrementally by
+ *   heap_extend(); on POSIX it is a static BSS array (demand-zero, lazily
+ *   faulted).  Either way only the cells actually used consume physical
+ *   memory -- a plain static array on Windows would commit (and, in
+ *   practice, page in) the whole multi-hundred-MB pool at startup.
  * - g_free_head is the index of the freelist head (UINT32_MAX = empty).
  * - Freelist: each free cell's cdr holds MAKE_CONS(next_idx); the last
  *   free cell's cdr is NIL_VAL.
@@ -23,11 +28,20 @@
 #include <string.h>
 #include <stdio.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+/* POSIX: a static BSS array is already demand-zero / lazily faulted, so
+ * resident memory grows only with the cells actually touched. */
+static Cell g_cells_storage[CELL_POOL_SIZE];
+#endif
+
 /* =========================================================================
  * Global definitions
  * ===================================================================== */
 
-Cell     g_cells[CELL_POOL_SIZE];
+Cell    *g_cells           = NULL;   /* backed by VirtualAlloc / BSS (see below) */
 uint32_t g_free_head       = UINT32_MAX;
 uint32_t g_n_cells_used    = 0;
 /* g_cells_committed: how many cells have been chained into the freelist.
@@ -71,11 +85,50 @@ extern SymSlot   g_syms[];
 extern uint32_t  g_sym_count;
 
 /* =========================================================================
+ * heap_reserve -- reserve the cons-cell address space (no physical backing
+ * yet).  On POSIX the static BSS array is already lazily faulted, so this
+ * just points g_cells at it.  On Windows we MEM_RESERVE the whole pool and
+ * let heap_extend() MEM_COMMIT pages as the heap grows -- a plain static
+ * array would otherwise commit (and page in) the entire pool at startup.
+ * ===================================================================== */
+static void heap_reserve(void)
+{
+#ifdef _WIN32
+    size_t bytes = (size_t)CELL_POOL_SIZE * sizeof(Cell);
+    g_cells = (Cell *)VirtualAlloc(NULL, bytes, MEM_RESERVE, PAGE_READWRITE);
+    if (!g_cells) {
+        fprintf(stderr, "fatal: cannot reserve %zu-byte cell pool\n", bytes);
+        exit(1);
+    }
+#else
+    g_cells = g_cells_storage;
+#endif
+}
+
+/* heap_commit_range -- ensure cells [start, end) are backed by physical
+ * memory.  No-op on POSIX (the mapping is demand-zero). */
+static void heap_commit_range(uint32_t start, uint32_t end)
+{
+#ifdef _WIN32
+    char  *base  = (char *)(g_cells + start);
+    size_t bytes = (size_t)(end - start) * sizeof(Cell);
+    if (!VirtualAlloc(base, bytes, MEM_COMMIT, PAGE_READWRITE)) {
+        fprintf(stderr, "fatal: cannot commit cell pool range [%u,%u)\n",
+                (unsigned)start, (unsigned)end);
+        exit(1);
+    }
+#else
+    (void)start; (void)end;
+#endif
+}
+
+/* =========================================================================
  * heap_extend -- chain cells [start, end) into the freelist.
  * ===================================================================== */
 static void heap_extend(uint32_t start, uint32_t end)
 {
     if (start >= end) return;
+    heap_commit_range(start, end);   /* make the pages writable (Windows) */
     /* Chain cells in ascending order so the freelist stays sorted, which
      * keeps allocation cache-local. */
     for (uint32_t i = start; i < end - 1; i++) {
@@ -94,12 +147,12 @@ static void heap_extend(uint32_t start, uint32_t end)
 }
 
 /* =========================================================================
- * heap_init -- commit only the first batch of cells.
- * The rest of the pool stays untouched until more cells are needed, so
- * startup only causes page faults for HEAP_INIT_CELLS cells rather than
- * all CELL_POOL_SIZE (saves ~35 ms on Windows due to fewer page faults).
+ * heap_init -- reserve the pool, then commit only the first batch of cells.
+ * The rest of the pool stays reserved/untouched until more cells are needed,
+ * so startup commits HEAP_INIT_CELLS cells rather than all CELL_POOL_SIZE.
  * ===================================================================== */
 void heap_init(void) {
+    heap_reserve();
     uint32_t init = CELL_POOL_SIZE < HEAP_INIT_CELLS ? CELL_POOL_SIZE : HEAP_INIT_CELLS;
     heap_extend(0, init);
     g_n_cells_used = 0;

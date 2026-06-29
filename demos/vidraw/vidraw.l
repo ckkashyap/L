@@ -60,5 +60,6 @@
       ((equal tp "quit") (setq *running* NIL))
       ((equal tp "keydown")
        (handle-key (cdr (assoc "key" ev)) (cdr (assoc "mod" ev)))))
-    (render)))
+    (render)
+    (gc)))                       ; reclaim this frame's garbage; keep RSS bounded
 (sdl-quit)
