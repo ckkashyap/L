@@ -214,6 +214,7 @@
     ((equal k "4") (set-shape 'parallelogram))
     ((equal k "5") (set-shape 'cylinder))
     ((equal k ":") (setq *mode* 'command) (setq *cmd-buf* ""))
+    ((equal k "/") (setq *mode* 'search) (setq *search-buf* ""))
     ((equal k "g") (setq *grid-on* (not *grid-on*)))
     ((equal k "q") (setq *running* NIL))
     ((equal k "Escape") (setq *sel* NIL))
@@ -264,6 +265,31 @@
     ((= (string-length k) 1) (setq *cmd-buf* (pack (list *cmd-buf* k))))
     (T NIL)))
 
+; ---- search mode: jump to a node by its number ----
+(de search-commit ()
+  (setq *mode* 'normal)
+  (let ((buf *search-buf*))
+    (setq *search-buf* "")
+    (when (> (string-length buf) 0)
+      (let ((id (read-from-string buf)))
+        (cond
+          ((find-node *nodes* id)
+             (setq *sel* id) (center-on-node id)
+             (setq *msg* (pack (list "jumped to #" buf))))
+          (T (setq *msg* (pack (list "no node #" buf)))))))))
+
+(de key-search (k)
+  (cond
+    ((equal k "Return") (search-commit))
+    ((equal k "Escape") (setq *search-buf* "") (setq *mode* 'normal))
+    ((equal k "Backspace")
+       (if (> (string-length *search-buf*) 0)
+         (setq *search-buf* (sub *search-buf* 0 (- (string-length *search-buf*) 1)))
+         (setq *mode* 'normal)))
+    ((member k (list "0" "1" "2" "3" "4" "5" "6" "7" "8" "9"))
+       (setq *search-buf* (pack (list *search-buf* k))))
+    (T NIL)))
+
 (de handle-key (keyname mod)
   (let ((tok (tok-of keyname mod)))
     (setq *msg* "")
@@ -271,5 +297,6 @@
       ((eq *mode* 'box)     (key-box tok))
       ((eq *mode* 'connect) (key-connect tok))
       ((eq *mode* 'size)    (key-size tok))
+      ((eq *mode* 'search)  (key-search tok))
       ((eq *mode* 'command) (key-command tok))
       (T                    (key-normal tok)))))

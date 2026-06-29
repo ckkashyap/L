@@ -14,6 +14,8 @@
 (setq *c-accent*      (list  54 123 245))   ; previews / carets
 (setq *c-status-bg*   (list  27  31  39))   ; status bar background
 (setq *c-status-fg*   (list 223 227 233))   ; status bar text
+(setq *c-badge-bg*    (list  68  74  86))   ; node-number chip background
+(setq *c-badge-fg*    (list 255 255 255))   ; node-number chip text
 
 (setq *grid-base*  25)    ; base spacing of the dot grid (world units)
 (setq *node-rad*   10)    ; corner radius (world units)

@@ -611,8 +611,15 @@ static Val prim_sdl_text(Val args, Val env) {
     const char *text = str_ptr(STR_IDX(CADDR(args)));
     if (!text) return NIL_VAL;
 
-    TtfFont *font    = g_fonts[0];
-    int      ptsize  = g_font_sizes[0];
+    /* Optional 4th arg: font index (defaults to 0). */
+    int fi = 0;
+    Val fv = CDR(CDR(CDR(args)));
+    if (IS_CONS(fv) && IS_INT(CAR(fv))) {
+        int v = INT_VAL(CAR(fv));
+        if (v >= 0 && v < g_font_count) fi = v;
+    }
+    TtfFont *font    = g_fonts[fi];
+    int      ptsize  = g_font_sizes[fi];
 
     /* Extract current foreground color components */
     int fr = (int)((g_color >> 16) & 0xFF);
@@ -661,13 +668,19 @@ static Val prim_sdl_text(Val args, Val env) {
     return NIL_VAL;
 }
 
-/* (sdl-text-size "string") → (w . h) */
+/* (sdl-text-size "string" [fontidx]) → (w . h) */
 static Val prim_sdl_text_size(Val args, Val env) {
     (void)env;
     if (g_font_count == 0) return pl_cons(MAKE_INT(0), MAKE_INT(0));
     const char *text = str_ptr(STR_IDX(CAR(args)));
-    TtfFont *font   = g_fonts[0];
-    int      ptsize = g_font_sizes[0];
+    int fi = 0;
+    Val fv = CDR(args);
+    if (IS_CONS(fv) && IS_INT(CAR(fv))) {
+        int v = INT_VAL(CAR(fv));
+        if (v >= 0 && v < g_font_count) fi = v;
+    }
+    TtfFont *font   = g_fonts[fi];
+    int      ptsize = g_font_sizes[fi];
 
     int w = 0;
     if (text) {
@@ -1325,8 +1338,8 @@ void gfx_prims_register(void) {
     prim_register("sdl-poll",        prim_sdl_poll,        0, 0);
     prim_register("sdl-wait-event",  prim_sdl_wait_event,  0, 0);
     prim_register("sdl-font-load",   prim_sdl_font_load,   2, 2);
-    prim_register("sdl-text",        prim_sdl_text,        3, 3);
-    prim_register("sdl-text-size",   prim_sdl_text_size,   1, 1);
+    prim_register("sdl-text",        prim_sdl_text,        3, 4);
+    prim_register("sdl-text-size",   prim_sdl_text_size,   1, 2);
     gfx_raster_register();   /* sdl-aa-* antialiased primitives (shared C) */
     prim_register("audio-init",        prim_audio_init,        0, 0);
     prim_register("audio-tone",        prim_audio_tone,        3, 4);

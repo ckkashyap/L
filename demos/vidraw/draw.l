@@ -7,12 +7,14 @@
         ((eq *mode* 'box)     "BOX")
         ((eq *mode* 'connect) "CONNECT")
         ((eq *mode* 'size)    "SIZE")
+        ((eq *mode* 'search)  "SEARCH")
         ((eq *mode* 'command) "COMMAND")
         (T "?")))
 
 (de status-text ()
   (cond
     ((eq *mode* 'command) (pack (list ":" *cmd-buf*)))
+    ((eq *mode* 'search)  (pack (list "/" *search-buf* "   -- digits, Enter jump, Esc cancel --")))
     ((> (string-length *msg*) 0) *msg*)
     (T (pack (list (mode-label)
                    "   " (str *zoom*) "%"
@@ -23,7 +25,7 @@
                    (cond ((eq *mode* 'box)     "   -- type label, Enter to commit --")
                          ((eq *mode* 'connect) "   -- hjkl/arrows pick  Tab cycle  Enter link  Esc cancel --")
                          ((eq *mode* 'size)    "   -- hjkl resize  Enter/Esc done --")
-                         ((eq *mode* 'normal)  "   -- hjkl move  aAoO add  1-5 shape  s size  c link --")
+                         ((eq *mode* 'normal)  "   -- hjkl move  aAoO add  1-5 shape  s size  c link  / find --")
                          (T "")))))))
 
 (de draw-status ()
@@ -66,6 +68,16 @@
            (ty (+ sy (/ (- sh th) 2))))
       (setcol *c-node-text*)
       (sdl-text tx ty txt))))
+
+; small numbered chip hugging the node's bounding-box top-left corner.
+(de draw-node-badge (n sx sy)
+  (let* ((idstr (str (node-id n)))
+         (sz (sdl-text-size idstr *badge-font*))
+         (tw (car sz)) (th (cdr sz))
+         (padx 4) (pady 1)
+         (bw (+ tw (* padx 2))) (bh (+ th (* pady 2))))
+    (setcol *c-badge-bg*) (sdl-aa-fill-rect sx sy bw bh 3)
+    (setcol *c-badge-fg*) (sdl-text (+ sx padx) (+ sy pady) idstr *badge-font*)))
 
 ; ---- shapes (screen-space ints); fills via convex AA poly, strokes via AA poly ----
 (de iclamp (v lo hi) (max lo (min hi v)))
@@ -134,7 +146,9 @@
       ((eq shape 'cylinder)      (draw-cylinder-shape sx sy sw sh swd sel))
       (T                         (draw-rect-shape sx sy sw sh swd sel)))
     (when (and (> sh 16) (> sw 24))
-      (draw-label (node-text n) sx sy sw sh))))
+      (draw-label (node-text n) sx sy sw sh))
+    (when (> sw 26)
+      (draw-node-badge n sx sy))))
 
 ; preview connector while in connect mode
 (de draw-draft ()

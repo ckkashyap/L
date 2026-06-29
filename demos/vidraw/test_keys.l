@@ -184,4 +184,29 @@
 ; 's' with nothing selected stays in NORMAL
 (setq *sel* NIL) (handle-key "s" 0) (check "size-needs-sel" (eq *mode* 'normal))
 
+; ---- search mode: '/' enters, digits build the buffer, Enter jumps by node id ----
+(setq *mode* 'normal) (setq *search-buf* "") (setq *msg* "") (setq *zoom* 100)
+(setq *nodes* (list (node-make 7 -300 -300 80 50 "seven")
+                    (node-make 12 400 300 80 50 "twelve")))
+(setq *edges* NIL) (setq *sel* 7)
+(handle-key "/" 0) (check "search-mode-enter" (eq *mode* 'search))
+(handle-key "1" 0) (handle-key "2" 0) (check "search-buf" (equal *search-buf* "12"))
+(handle-key "Return" 0)
+(check "search-jump-sel"    (= *sel* 12))
+(check "search-back-normal" (eq *mode* 'normal))
+; the viewport recenters on the target (id 12 centre = world (440,325))
+(check "search-centered-x" (= (w->sx (node-cx (find-node *nodes* 12))) (/ *win-w* 2)))
+(check "search-centered-y" (= (w->sy (node-cy (find-node *nodes* 12))) (/ *win-h* 2)))
+; Backspace edits the buffer; on empty buffer it exits to NORMAL
+(handle-key "/" 0) (handle-key "3" 0) (handle-key "1" 0) (handle-key "Backspace" 0)
+(check "search-backspace-edit" (equal *search-buf* "3"))
+(handle-key "Backspace" 0) (handle-key "Backspace" 0)
+(check "search-backspace-exit" (eq *mode* 'normal))
+; Escape cancels and clears the buffer
+(handle-key "/" 0) (handle-key "9" 0) (handle-key "Escape" 0)
+(check "search-escape" (eq *mode* 'normal)) (check "search-escape-clear" (equal *search-buf* ""))
+; an unknown id keeps the current selection and returns to NORMAL
+(setq *sel* 7) (handle-key "/" 0) (handle-key "9" 0) (handle-key "9" 0) (handle-key "Return" 0)
+(check "search-miss-keeps-sel" (= *sel* 7)) (check "search-miss-normal" (eq *mode* 'normal))
+
 (println (pack (list "PASS=" (str *pass*) " FAIL=" (str *fail*))))

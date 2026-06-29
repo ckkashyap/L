@@ -31,6 +31,13 @@
 (de zoom-out () (zoom-to (/ (* *zoom* 4) 5)))
 (de reset-view () (setq *zoom* 100) (setq *cam-x* -200) (setq *cam-y* -150))
 
+; centre the viewport on node `id`, keeping the current zoom.
+(de center-on-node (id)
+  (let ((n (find-node *nodes* id)))
+    (when n
+      (setq *cam-x* (- (node-cx n) (/ (* *win-w* 50) *zoom*)))
+      (setq *cam-y* (- (node-cy n) (/ (* *win-h* 50) *zoom*))))))
+
 ; integer square root (Newton) -- keeps arrowhead/normalisation math integer-only.
 (de isqrt (n)
   (if (<= n 0) 0

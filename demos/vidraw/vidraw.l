@@ -17,6 +17,7 @@
 (setq *win-h* 680)
 (sdl-window "vidraw" *win-w* *win-h*)
 (sdl-font-load "deps/fonts/JetBrainsMono-Regular.ttf" 20)
+(setq *badge-font* (sdl-font-load "deps/fonts/JetBrainsMono-Regular.ttf" 11))  ; small node-number chips
 (sdl-canvas-mode T)            ; compose the whole frame in pure C, blit once
 
 ; ---- state ----
@@ -31,6 +32,7 @@
 (setq *connect-from* NIL)
 (setq *connect-to* NIL)
 (setq *cmd-buf* "")
+(setq *search-buf* "")
 (setq *msg* "")
 (setq *filename* NIL)
 (setq *dirty* NIL)
