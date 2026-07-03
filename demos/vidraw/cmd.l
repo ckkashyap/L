@@ -31,5 +31,7 @@
       ((equal c "q!")   (setq *running* NIL))
       ((equal c "grid") (setq *grid-on* (not *grid-on*)) (setq *msg* "toggled grid"))
       ((equal c "snap") (setq *snap-on* (not *snap-on*)) (setq *msg* "toggled snap"))
-      ((equal c "fit")  (fit-all) (setq *msg* "fit all"))
+      ((equal c "fit")  (if (eq *doc* 'sequence) (seq-fit) (fit-all)) (setq *msg* "fit all"))
+      ((equal c "seq")  (seq-enter))
+      ((equal c "free") (free-enter))
       (T (setq *msg* (pack (list "not a command: " c)))))))

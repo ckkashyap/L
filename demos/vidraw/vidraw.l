@@ -6,6 +6,7 @@
 (load "demos/vidraw/theme.l")
 (load "demos/vidraw/camera.l")
 (load "demos/vidraw/model.l")
+(load "demos/vidraw/seq.l")
 (load "demos/vidraw/grid.l")
 (load "demos/vidraw/draw.l")
 (load "demos/vidraw/file.l")
@@ -22,16 +23,20 @@
 
 ; ---- state ----
 (setq *mode* 'normal)
+(setq *doc* 'free)                ; 'free = infinite canvas, 'sequence = sequence diagram
 (setq *zoom* 100)
 (reset-view)
 (setq *grid-on* T)
 (setq *snap-on* T)
 (setq *sel* NIL)
+(setq *sel-kind* 'actor)          ; in sequence docs: 'actor | 'message
 (setq *edit-id* NIL)
-(setq *edit-kind* 'node)
+(setq *edit-kind* 'node)          ; node | edge | actor | message
 (setq *draft* "")
 (setq *connect-from* NIL)
 (setq *connect-to* NIL)
+(setq *msg-from* NIL)             ; message-target picking (mtarget mode)
+(setq *msg-to* NIL)
 (setq *cmd-buf* "")
 (setq *search-buf* "")
 (setq *search-from* 'normal)
@@ -54,6 +59,19 @@
 (setq *next-id* 5)
 (setq *next-eid* 5)
 (setq *sel* 1)
+
+; ---- seed sequence diagram (shown after :seq) ----
+(setq *participants*
+  (list (actor-make 1 0 "User"     'object)
+        (actor-make 2 1 "Server"   'object)
+        (actor-make 3 2 "Database" 'object)))
+(setq *messages*
+  (list (msg-make 1 0 1 2 "request(id)" 'sync)
+        (msg-make 2 1 2 3 "query(id)"   'sync)
+        (msg-make 3 2 3 2 "row"         'reply)
+        (msg-make 4 3 2 1 "response"    'reply)))
+(setq *next-aid* 4)
+(setq *next-mid* 5)
 
 ; ---- main loop (blocks on events; redraw after each) ----
 (render)

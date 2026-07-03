@@ -102,8 +102,17 @@
 (de edge-label-apply ()
   (let ((e (find-edge *edges* *edit-id*)))
     (when e (setq *edges* (replace-edge *edges* (edge-with-text e *draft*))))))
+(de actor-label-apply ()
+  (let ((a (find-actor *participants* *edit-id*)))
+    (when a (setq *participants* (replace-actor *participants* (actor-with-label a *draft*))))))
+(de message-label-apply ()
+  (let ((m (find-msg *messages* *edit-id*)))
+    (when m (setq *messages* (replace-msg *messages* (msg-with-text m *draft*))))))
 (de label-apply ()
-  (if (eq *edit-kind* 'edge) (edge-label-apply) (node-label-apply)))
+  (cond ((eq *edit-kind* 'edge)    (edge-label-apply))
+        ((eq *edit-kind* 'actor)   (actor-label-apply))
+        ((eq *edit-kind* 'message) (message-label-apply))
+        (T                         (node-label-apply))))
 
 (de label-append (s) (setq *draft* (pack (list *draft* s))) (label-apply) (setq *dirty* T))
 (de label-backspace ()
@@ -187,6 +196,16 @@
     (connect-cancel)))
 
 ; ---- fit-all ----
+; frame a world-space bounding box (minx,miny)-(maxx,maxy) in the viewport.
+(de fit-bounds (minx miny maxx maxy)
+  (let* ((bw (max 1 (- maxx minx))) (bh (max 1 (- maxy miny)))
+         (zx (/ (* (- *win-w* 80) 100) bw))
+         (zy (/ (* (- *win-h* 80) 100) bh))
+         (z  (max 25 (min 200 (min zx zy)))))
+    (setq *zoom* z)
+    (setq *cam-x* (- (+ minx (/ bw 2)) (/ (* *win-w* 50) z)))
+    (setq *cam-y* (- (+ miny (/ bh 2)) (/ (* *win-h* 50) z)))))
+
 (de fit-all ()
   (if (null *nodes*) (reset-view)
     (let ((minx 1000000) (miny 1000000) (maxx -1000000) (maxy -1000000))
@@ -194,13 +213,130 @@
         (setq minx (min minx (node-x n))) (setq miny (min miny (node-y n)))
         (setq maxx (max maxx (+ (node-x n) (node-w n))))
         (setq maxy (max maxy (+ (node-y n) (node-h n))))) *nodes*)
-      (let* ((bw (max 1 (- maxx minx))) (bh (max 1 (- maxy miny)))
-             (zx (/ (* (- *win-w* 80) 100) bw))
-             (zy (/ (* (- *win-h* 80) 100) bh))
-             (z  (max 25 (min 200 (min zx zy)))))
-        (setq *zoom* z)
-        (setq *cam-x* (- (+ minx (/ bw 2)) (/ (* *win-w* 50) z)))
-        (setq *cam-y* (- (+ miny (/ bh 2)) (/ (* *win-h* 50) z)))))))
+      (fit-bounds minx miny maxx maxy))))
+
+; =====================================================================
+; SEQUENCE DIAGRAMS -- participants (columns) + time-ordered messages.
+; All pure state edits (no sdl-*), so headless-testable like the free ops.
+; =====================================================================
+(de seq-fit ()
+  (if (null *participants*) (reset-view)
+    (let ((maxo (max-order)))
+      (fit-bounds (- (life-x 0) (/ *seq-headw* 2)) *seq-top*
+                  (+ (life-x maxo) (/ *seq-headw* 2)) (seq-life-bottom)))))
+(de seq-enter ()
+  (setq *doc* 'sequence) (setq *mode* 'normal)
+  (setq *sel-kind* 'actor)
+  (setq *sel* (if *participants* (actor-id (car *participants*)) NIL))
+  (seq-fit) (setq *msg* "sequence -- p add  m message  t type  HJKL reorder  / find"))
+(de free-enter ()
+  (setq *doc* 'free) (setq *mode* 'normal)
+  (setq *sel* (if *nodes* (node-id (car *nodes*)) NIL))
+  (setq *msg* "free canvas"))
+
+; ---- sequence selection: h/l walk participant columns, j/k walk messages ----
+(de actor-cur-order ()
+  (let ((a (and (eq *sel-kind* 'actor) *sel* (find-actor *participants* *sel*))))
+    (if a (actor-order a) 0)))
+(de msg-cur-seq ()
+  (let ((m (and (eq *sel-kind* 'message) *sel* (find-msg *messages* *sel*))))
+    (if m (msg-seq m) -1)))
+(de seq-sel-actor (dir)
+  (when *participants*
+    (let ((a (find-actor-by-order (clampi (+ (actor-cur-order) dir) 0 (max-order)))))
+      (when a (setq *sel-kind* 'actor) (setq *sel* (actor-id a))))))
+(de seq-sel-msg (dir)
+  (when *messages*
+    (let ((m (find-msg-by-seq (clampi (+ (msg-cur-seq) dir) 0 (max-seq)))))
+      (when m (setq *sel-kind* 'message) (setq *sel* (msg-id m))))))
+(de seq-nav (axis dir) (if (eq axis 'x) (seq-sel-actor dir) (seq-sel-msg dir)))
+
+; ---- participant ops ----
+(de add-actor ()
+  (let ((id *next-aid*))
+    (setq *next-aid* (+ *next-aid* 1))
+    (setq *participants* (append *participants* (list (actor-make id (+ 1 (max-order)) "" 'object))))
+    (setq *sel-kind* 'actor) (setq *sel* id)
+    (setq *edit-kind* 'actor) (setq *edit-id* id) (setq *draft* "")
+    (setq *mode* 'box) (setq *dirty* T)))
+; swap the selected participant's column with a neighbour (H=left, L=right).
+(de move-actor (dir)
+  (when (and *sel* (eq *sel-kind* 'actor))
+    (let* ((a (find-actor *participants* *sel*)) (o (actor-order a)) (no (+ o dir)))
+      (when (and (>= no 0) (<= no (max-order)))
+        (let ((b (find-actor-by-order no)))
+          (setq *participants* (replace-actor *participants* (actor-with-order a no)))
+          (setq *participants* (replace-actor *participants* (actor-with-order b o)))
+          (setq *dirty* T))))))
+
+; ---- message target picking (mtarget mode), mirrors connect ----
+(de msg-start ()
+  (when *participants*
+    (let* ((from (if (and (eq *sel-kind* 'actor) *sel*) *sel* (actor-id (car *participants*))))
+           (fo (actor-order (find-actor *participants* from)))
+           (ta (find-actor-by-order (if (< fo (max-order)) (+ fo 1) fo))))
+      (setq *msg-from* from) (setq *msg-to* (actor-id ta)) (setq *mode* 'mtarget))))
+(de mtarget-nav (dir)
+  (let* ((o (actor-order (find-actor *participants* *msg-to*)))
+         (nt (find-actor-by-order (clampi (+ o dir) 0 (max-order)))))
+    (when nt (setq *msg-to* (actor-id nt)))))
+(de msg-cancel () (setq *mode* 'normal) (setq *msg-from* NIL) (setq *msg-to* NIL))
+; commit the pending message at the bottom of the timeline, then edit its label.
+; from == to is allowed -> a self-message.
+(de msg-commit ()
+  (if (and *msg-from* *msg-to*)
+    (let ((id *next-mid*) (s (+ 1 (max-seq))))
+      (setq *messages* (append *messages* (list (msg-make id s *msg-from* *msg-to* "" 'sync))))
+      (setq *next-mid* (+ *next-mid* 1)) (setq *dirty* T)
+      (setq *msg-from* NIL) (setq *msg-to* NIL)
+      (setq *sel-kind* 'message) (setq *sel* id)
+      (setq *edit-kind* 'message) (setq *edit-id* id) (setq *draft* "")
+      (setq *mode* 'box))
+    (msg-cancel)))
+
+; ---- message ops ----
+(de msg-cycle ()
+  (when (and *sel* (eq *sel-kind* 'message))
+    (let ((m (find-msg *messages* *sel*)))
+      (when m
+        (setq *messages* (replace-msg *messages* (msg-with-kind m (next-in *msg-kinds* (msg-kind m)))))
+        (setq *dirty* T)))))
+; move the selected message earlier/later in time (swap seq with its neighbour).
+(de move-msg (dir)
+  (when (and *sel* (eq *sel-kind* 'message))
+    (let* ((m (find-msg *messages* *sel*)) (s (msg-seq m)) (ns (+ s dir)))
+      (when (and (>= ns 0) (<= ns (max-seq)))
+        (let ((b (find-msg-by-seq ns)))
+          (setq *messages* (replace-msg *messages* (msg-with-seq m ns)))
+          (setq *messages* (replace-msg *messages* (msg-with-seq b s)))
+          (setq *dirty* T))))))
+
+; ---- relabel / delete the sequence selection ----
+(de edit-seq-sel ()
+  (when *sel*
+    (if (eq *sel-kind* 'actor)
+      (let ((a (find-actor *participants* *sel*)))
+        (when a (setq *edit-kind* 'actor) (setq *edit-id* *sel*)
+                (setq *draft* (actor-label a)) (setq *mode* 'box)))
+      (let ((m (find-msg *messages* *sel*)))
+        (when m (setq *edit-kind* 'message) (setq *edit-id* *sel*)
+                (setq *draft* (msg-text m)) (setq *mode* 'box))))))
+(de delete-seq-sel ()
+  (when *sel*
+    (if (eq *sel-kind* 'actor)
+      (prog
+        (setq *messages* (msgs-without-actor *messages* *sel*))
+        (setq *participants* (remove-actor-by-id *participants* *sel*))
+        (renumber-actors) (renumber-msgs)
+        (setq *sel* (if *participants* (actor-id (car *participants*)) NIL)))
+      (prog
+        (setq *messages* (remove-msg-by-id *messages* *sel*))
+        (renumber-msgs)
+        (setq *sel-kind* (if *messages* 'message 'actor))
+        (setq *sel* (if *messages* (msg-id (find-msg-by-seq 0))
+                      (if *participants* (actor-id (car *participants*)) NIL)))))
+    (setq *dirty* T)))
+
 
 ; ---- per-mode dispatch ----
 (de key-normal (k)
@@ -262,6 +398,46 @@
     ((equal k "q") (connect-cancel))
     (T NIL)))
 
+(de key-seq (k)
+  (cond
+    ((or (equal k "l") (equal k "Right")) (if *sel* (seq-nav 'x 1)  (pan-screen 60 0)))
+    ((or (equal k "h") (equal k "Left"))  (if *sel* (seq-nav 'x -1) (pan-screen -60 0)))
+    ((or (equal k "j") (equal k "Down"))  (if *sel* (seq-nav 'y 1)  (pan-screen 0 60)))
+    ((or (equal k "k") (equal k "Up"))    (if *sel* (seq-nav 'y -1) (pan-screen 0 -60)))
+    ((or (equal k "=") (equal k "+")) (zoom-in))
+    ((or (equal k "-") (equal k "_")) (zoom-out))
+    ((equal k "0") (reset-view))
+    ((equal k "f") (seq-fit))
+    ((equal k "p") (add-actor))
+    ((equal k "m") (msg-start))
+    ((equal k "t") (msg-cycle))
+    ((or (equal k "i") (equal k "Return")) (edit-seq-sel))
+    ((or (equal k "d") (equal k "x")) (delete-seq-sel))
+    ((equal k "H") (move-actor -1))
+    ((equal k "L") (move-actor 1))
+    ((equal k "J") (move-msg 1))
+    ((equal k "K") (move-msg -1))
+    ((or (equal k "Tab") (equal k "n")) (seq-sel-msg 1))
+    ((equal k "N") (seq-sel-msg -1))
+    ((equal k ":") (setq *mode* 'command) (setq *cmd-buf* ""))
+    ((equal k "/") (enter-search 'normal))
+    ((equal k "g") (setq *grid-on* (not *grid-on*)))
+    ((equal k "q") (setq *running* NIL))
+    ((equal k "Escape") (setq *sel* NIL))
+    (T NIL)))
+
+(de key-mtarget (k)
+  (cond
+    ((equal k "Return") (msg-commit))
+    ((equal k "/") (enter-search 'mtarget))
+    ((or (equal k "l") (equal k "Right")) (mtarget-nav 1))
+    ((or (equal k "h") (equal k "Left"))  (mtarget-nav -1))
+    ((or (equal k "Tab") (equal k "n")) (mtarget-nav 1))
+    ((equal k "N") (mtarget-nav -1))
+    ((equal k "Escape") (msg-cancel))
+    ((equal k "q") (msg-cancel))
+    (T NIL)))
+
 (de key-size (k)
   (cond
     ((or (equal k "l") (equal k "Right")) (resize-sel *resize-step* 0))
@@ -292,16 +468,27 @@
   (let ((buf *search-buf*) (from *search-from*))
     (setq *search-buf* "") (setq *mode* from)
     (when (> (string-length buf) 0)
-      (let ((id (read-from-string buf)))
-        (if (eq from 'connect)
-          (cond                                   ; retarget the connection
-            ((and (find-node *nodes* id) (not (= id *connect-from*)))
-               (setq *connect-to* id) (setq *msg* (pack (list "target #" buf))))
-            (T (setq *msg* (pack (list "no target #" buf)))))
-          (cond                                   ; jump the selection + recenter
-            ((find-node *nodes* id)
-               (setq *sel* id) (center-on-node id) (setq *msg* (pack (list "jumped to #" buf))))
-            (T (setq *msg* (pack (list "no node #" buf))))))))))
+      (let ((num (read-from-string buf)))
+        (cond
+          ((eq from 'connect)                        ; retarget the free-canvas connection
+             (cond
+               ((and (find-node *nodes* num) (not (= num *connect-from*)))
+                  (setq *connect-to* num) (setq *msg* (pack (list "target #" buf))))
+               (T (setq *msg* (pack (list "no target #" buf))))))
+          ((eq from 'mtarget)                        ; retarget the message by participant #
+             (let ((a (find-actor-by-order (- num 1))))
+               (if a (prog (setq *msg-to* (actor-id a)) (setq *msg* (pack (list "-> " (actor-label a)))))
+                 (setq *msg* (pack (list "no participant " buf))))))
+          ((eq *doc* 'sequence)                      ; jump the selection to message #
+             (let ((m (find-msg-by-seq (- num 1))))
+               (if m (prog (setq *sel-kind* 'message) (setq *sel* (msg-id m)) (center-on-msg m)
+                           (setq *msg* (pack (list "message " buf))))
+                 (setq *msg* (pack (list "no message " buf))))))
+          (T                                         ; free canvas: jump the selection by id
+             (cond
+               ((find-node *nodes* num)
+                  (setq *sel* num) (center-on-node num) (setq *msg* (pack (list "jumped to #" buf))))
+               (T (setq *msg* (pack (list "no node #" buf)))))))))))
 
 (de key-search (k)
   (cond
@@ -321,7 +508,9 @@
     (cond
       ((eq *mode* 'box)     (key-box tok))
       ((eq *mode* 'connect) (key-connect tok))
+      ((eq *mode* 'mtarget) (key-mtarget tok))
       ((eq *mode* 'size)    (key-size tok))
       ((eq *mode* 'search)  (key-search tok))
       ((eq *mode* 'command) (key-command tok))
+      ((eq *doc* 'sequence) (key-seq tok))
       (T                    (key-normal tok)))))
