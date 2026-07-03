@@ -106,6 +106,19 @@
       (setq *cam-x* (- (/ (+ (car ep) (cadr ep)) 2) (/ (* *win-w* 50) *zoom*)))
       (setq *cam-y* (- (caddr ep) (/ (* *win-h* 50) *zoom*))))))
 
+; centre the viewport on a participant column.
+(de center-on-actor (a)
+  (setq *cam-x* (- (life-x (actor-order a)) (/ (* *win-w* 50) *zoom*)))
+  (setq *cam-y* (- (+ *seq-top* (/ *seq-headh* 2)) (/ (* *win-h* 50) *zoom*))))
+
+; parse a sequence search buffer into (kind . number-string). A leading 'p'
+; forces participant, 'm' forces message; otherwise kind is 'default.
+(de seq-search-parse (buf)
+  (let ((c (if (> (string-length buf) 0) (sub buf 0 1) "")))
+    (cond ((equal c "p") (cons 'actor   (sub buf 1 (string-length buf))))
+          ((equal c "m") (cons 'message (sub buf 1 (string-length buf))))
+          (T             (cons 'default buf)))))
+
 ; next element after x in a ring (wraps); used to cycle message kinds.
 (de next-in (lst x) (next-in2 lst lst x))
 (de next-in2 (head lst x)

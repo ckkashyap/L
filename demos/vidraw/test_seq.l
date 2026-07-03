@@ -154,8 +154,67 @@
 (msg-start)
 (enter-search 'mtarget)
 (setq *search-buf* "3") (search-commit)
+(seq-search-parse "p2")   ; keep loader honest; result checked below
 (check "search-mtgt-to"   (= *msg-to* 3))
 (check "search-mtgt-mode" (eq *mode* 'mtarget))
+
+; ---- origin selection: seq-origin-id + msg-start honour the selection ----
+(seed-seq)
+(setq *sel-kind* 'actor) (setq *sel* 2)
+(check "origin-sel-actor" (= (seq-origin-id) 2))
+(msg-start)
+(check "origin-start-from" (= *msg-from* 2))
+(check "origin-start-to"   (= *msg-to* 3))
+(seed-seq)
+(setq *sel-kind* 'message) (setq *sel* 3)    ; msg 3 is from DB(3)
+(check "origin-from-msg" (= (seq-origin-id) 3))
+(seed-seq)
+(setq *sel-kind* NIL) (setq *sel* NIL)
+(check "origin-default" (= (seq-origin-id) 1))
+
+; ---- H/L move the message ORIGIN inside mtarget mode ----
+(seed-seq)
+(setq *sel-kind* 'actor) (setq *sel* 1)
+(msg-start)                                  ; from=1 (order0), to=2 (order1)
+(mtarget-nav-from 1)
+(check "origin-nav-right" (= *msg-from* 2))
+(mtarget-nav-from -1)
+(check "origin-nav-left"  (= *msg-from* 1))
+(mtarget-nav-from -1)                         ; clamp at order 0
+(check "origin-nav-clamp" (= *msg-from* 1))
+
+; ---- search prefix parsing ----
+(check "parse-part" (eq (car (seq-search-parse "p2")) 'actor))
+(check "parse-part-n" (equal (cdr (seq-search-parse "p2")) "2"))
+(check "parse-msg"  (eq (car (seq-search-parse "m3")) 'message))
+(check "parse-def"  (eq (car (seq-search-parse "2")) 'default))
+
+; ---- '/p#' selects a participant; '/m#' selects a message ----
+(seed-seq)
+(enter-search 'normal)
+(setq *search-buf* "p2") (search-commit)
+(check "search-part-kind" (eq *sel-kind* 'actor))
+(check "search-part-sel"  (= *sel* 2))
+(seed-seq)
+(enter-search 'normal)
+(setq *search-buf* "m3") (search-commit)
+(check "search-mprefix-kind" (eq *sel-kind* 'message))
+(check "search-mprefix-sel"  (= *sel* 3))
+(seed-seq)
+(setq *sel-kind* 'actor) (setq *sel* 1)
+(msg-start) (enter-search 'mtarget)
+(setq *search-buf* "p3") (search-commit)      ; prefix works in mtarget too
+(check "search-mtgt-prefix" (= *msg-to* 3))
+
+; ---- key-search accepts a leading p/m only in a sequence doc ----
+(seed-seq)
+(enter-search 'normal) (setq *search-buf* "")
+(key-search "p")
+(check "keysearch-prefix-seq" (equal *search-buf* "p"))
+(setq *doc* 'free) (setq *search-buf* "")
+(key-search "p")
+(check "keysearch-prefix-free" (equal *search-buf* ""))
+(setq *doc* 'sequence)
 
 ; ---- persistence round-trip (doc kind + participants + messages) ----
 (seed-seq)

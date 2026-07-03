@@ -270,16 +270,27 @@
           (setq *dirty* T))))))
 
 ; ---- message target picking (mtarget mode), mirrors connect ----
+; origin of a new message = the selected participant, or (if a message is
+; selected) that message's sender, else the first participant.
+(de seq-origin-id ()
+  (cond ((and (eq *sel-kind* 'actor) *sel*) *sel*)
+        ((and (eq *sel-kind* 'message) *sel* (find-msg *messages* *sel*))
+           (msg-from (find-msg *messages* *sel*)))
+        (T (actor-id (car *participants*)))))
 (de msg-start ()
   (when *participants*
-    (let* ((from (if (and (eq *sel-kind* 'actor) *sel*) *sel* (actor-id (car *participants*))))
+    (let* ((from (seq-origin-id))
            (fo (actor-order (find-actor *participants* from)))
            (ta (find-actor-by-order (if (< fo (max-order)) (+ fo 1) fo))))
       (setq *msg-from* from) (setq *msg-to* (actor-id ta)) (setq *mode* 'mtarget))))
-(de mtarget-nav (dir)
+(de mtarget-nav (dir)                     ; move the TARGET (to) endpoint
   (let* ((o (actor-order (find-actor *participants* *msg-to*)))
          (nt (find-actor-by-order (clampi (+ o dir) 0 (max-order)))))
     (when nt (setq *msg-to* (actor-id nt)))))
+(de mtarget-nav-from (dir)                ; move the ORIGIN (from) endpoint
+  (let* ((o (actor-order (find-actor *participants* *msg-from*)))
+         (nt (find-actor-by-order (clampi (+ o dir) 0 (max-order)))))
+    (when nt (setq *msg-from* (actor-id nt)))))
 (de msg-cancel () (setq *mode* 'normal) (setq *msg-from* NIL) (setq *msg-to* NIL))
 ; commit the pending message at the bottom of the timeline, then edit its label.
 ; from == to is allowed -> a self-message.
@@ -432,6 +443,8 @@
     ((equal k "/") (enter-search 'mtarget))
     ((or (equal k "l") (equal k "Right")) (mtarget-nav 1))
     ((or (equal k "h") (equal k "Left"))  (mtarget-nav -1))
+    ((equal k "L") (mtarget-nav-from 1))
+    ((equal k "H") (mtarget-nav-from -1))
     ((or (equal k "Tab") (equal k "n")) (mtarget-nav 1))
     ((equal k "N") (mtarget-nav -1))
     ((equal k "Escape") (msg-cancel))
@@ -461,34 +474,51 @@
     ((= (string-length k) 1) (setq *cmd-buf* (pack (list *cmd-buf* k))))
     (T NIL)))
 
-; ---- search mode: type a node number to jump (normal) or retarget (connect) ----
+; ---- search mode: type a number to jump / retarget. In a sequence doc a
+; leading 'p' selects a participant and 'm' a message ('#' alone = message). ----
 (de enter-search (from)
   (setq *search-from* from) (setq *search-buf* "") (setq *mode* 'search))
+
+(de search-connect (num)
+  (cond
+    ((and (find-node *nodes* num) (not (= num *connect-from*)))
+       (setq *connect-to* num) (setq *msg* (pack (list "target #" num))))
+    (T (setq *msg* (pack (list "no target #" num))))))
+(de search-free (num)
+  (cond
+    ((find-node *nodes* num)
+       (setq *sel* num) (center-on-node num) (setq *msg* (pack (list "jumped to #" num))))
+    (T (setq *msg* (pack (list "no node #" num))))))
+(de search-mtarget (buf)                       ; retarget the pending message's TO
+  (let ((nstr (cdr (seq-search-parse buf))))
+    (if (= (string-length nstr) 0) (setq *msg* "type a number")
+      (let ((a (find-actor-by-order (- (read-from-string nstr) 1))))
+        (if a (prog (setq *msg-to* (actor-id a)) (setq *msg* (pack (list "-> " (actor-label a)))))
+          (setq *msg* (pack (list "no participant " nstr))))))))
+(de search-seq-actor (nstr)
+  (let ((a (find-actor-by-order (- (read-from-string nstr) 1))))
+    (if a (prog (setq *sel-kind* 'actor) (setq *sel* (actor-id a)) (center-on-actor a)
+                (setq *msg* (pack (list "participant " nstr))))
+      (setq *msg* (pack (list "no participant " nstr))))))
+(de search-seq-msg (nstr)
+  (let ((m (find-msg-by-seq (- (read-from-string nstr) 1))))
+    (if m (prog (setq *sel-kind* 'message) (setq *sel* (msg-id m)) (center-on-msg m)
+                (setq *msg* (pack (list "message " nstr))))
+      (setq *msg* (pack (list "no message " nstr))))))
+(de search-seq (buf)                           ; sequence normal: participant or message
+  (let* ((pr (seq-search-parse buf)) (kind (car pr)) (nstr (cdr pr)))
+    (if (= (string-length nstr) 0) (setq *msg* "type a number")
+      (if (eq kind 'actor) (search-seq-actor nstr) (search-seq-msg nstr)))))
+
 (de search-commit ()
   (let ((buf *search-buf*) (from *search-from*))
     (setq *search-buf* "") (setq *mode* from)
     (when (> (string-length buf) 0)
-      (let ((num (read-from-string buf)))
-        (cond
-          ((eq from 'connect)                        ; retarget the free-canvas connection
-             (cond
-               ((and (find-node *nodes* num) (not (= num *connect-from*)))
-                  (setq *connect-to* num) (setq *msg* (pack (list "target #" buf))))
-               (T (setq *msg* (pack (list "no target #" buf))))))
-          ((eq from 'mtarget)                        ; retarget the message by participant #
-             (let ((a (find-actor-by-order (- num 1))))
-               (if a (prog (setq *msg-to* (actor-id a)) (setq *msg* (pack (list "-> " (actor-label a)))))
-                 (setq *msg* (pack (list "no participant " buf))))))
-          ((eq *doc* 'sequence)                      ; jump the selection to message #
-             (let ((m (find-msg-by-seq (- num 1))))
-               (if m (prog (setq *sel-kind* 'message) (setq *sel* (msg-id m)) (center-on-msg m)
-                           (setq *msg* (pack (list "message " buf))))
-                 (setq *msg* (pack (list "no message " buf))))))
-          (T                                         ; free canvas: jump the selection by id
-             (cond
-               ((find-node *nodes* num)
-                  (setq *sel* num) (center-on-node num) (setq *msg* (pack (list "jumped to #" buf))))
-               (T (setq *msg* (pack (list "no node #" buf)))))))))))
+      (cond
+        ((eq from 'connect)   (search-connect (read-from-string buf)))
+        ((eq from 'mtarget)   (search-mtarget buf))
+        ((eq *doc* 'sequence) (search-seq buf))
+        (T                    (search-free (read-from-string buf)))))))
 
 (de key-search (k)
   (cond
@@ -500,6 +530,8 @@
          (setq *mode* *search-from*)))
     ((member k (list "0" "1" "2" "3" "4" "5" "6" "7" "8" "9"))
        (setq *search-buf* (pack (list *search-buf* k))))
+    ((and (eq *doc* 'sequence) (= (string-length *search-buf*) 0) (or (equal k "p") (equal k "m")))
+       (setq *search-buf* (pack (list *search-buf* k))))     ; leading kind prefix
     (T NIL)))
 
 (de handle-key (keyname mod)

@@ -34,14 +34,19 @@
                 (pack (list "   " (msg-kind-name (msg-kind (find-msg *messages* *sel*))))) "")
               (if *dirty* "   [+]" "")
               (cond ((eq *mode* 'box)     "   -- type label, Enter to commit --")
-                    ((eq *mode* 'mtarget) "   -- h/l pick target  / by#  Enter place+label  Esc --")
+                    ((eq *mode* 'mtarget) "   -- h/l target  H/L origin  / p# jump  Enter place+label  Esc --")
                     ((eq *mode* 'normal)  "   -- p add  m message  t type  i label  HJKL reorder  d del  / find  :free --")
                     (T "")))))
+
+(de search-hint ()
+  (cond ((eq *search-from* 'mtarget) "participant #, Enter, Esc")
+        ((eq *doc* 'sequence) "#=message  p#=participant  Enter Esc")
+        (T "node #, Enter, Esc")))
 
 (de status-text ()
   (cond
     ((eq *mode* 'command) (pack (list ":" *cmd-buf*)))
-    ((eq *mode* 'search)  (pack (list "/" *search-buf* "   -- digits, Enter, Esc --")))
+    ((eq *mode* 'search)  (pack (list "/" *search-buf* "   -- " (search-hint) " --")))
     ((> (string-length *msg*) 0) *msg*)
     ((eq *doc* 'sequence) (seq-status))
     (T (free-status))))
