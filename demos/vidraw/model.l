@@ -22,10 +22,24 @@
 (de node-with-size (n w h)  (node-make-shape (node-id n) (node-x n) (node-y n) w h (node-text n) (node-shape n)))
 
 ; ---- edges ----
-(de edge-make (id from to) (list 'edge id from to))
+; edge = (edge id from to text)   text is optional; old 4-field edges -> "".
+(de edge-make (id from to) (list 'edge id from to ""))
+(de edge-make-text (id from to text) (list 'edge id from to text))
 (de edge-id   (e) (car (nth 1 e)))
 (de edge-from (e) (car (nth 2 e)))
 (de edge-to   (e) (car (nth 3 e)))
+(de edge-text (e) (let ((x (nth 4 e))) (if x (car x) "")))
+(de edge-with-text (e txt) (list 'edge (edge-id e) (edge-from e) (edge-to e) txt))
+(de find-edge (edges id)
+  (cond ((null edges) NIL)
+        ((= (edge-id (car edges)) id) (car edges))
+        (T (find-edge (cdr edges) id))))
+(de replace-edge (edges e)
+  (mapcar (lambda (x) (if (= (edge-id x) (edge-id e)) e x)) edges))
+(de find-edge-between (edges from to)   ; first edge from->to (exact direction)
+  (cond ((null edges) NIL)
+        ((and (= (edge-from (car edges)) from) (= (edge-to (car edges)) to)) (car edges))
+        (T (find-edge-between (cdr edges) from to))))
 
 ; ---- list helpers ----
 (de find-node (nodes id)

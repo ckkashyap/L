@@ -11,6 +11,7 @@
 (setq *c-node-sel*    (list  54 123 245))   ; selection accent (blue)
 (setq *c-node-text*   (list  28  32  40))   ; label text
 (setq *c-edge*        (list  96 104 118))   ; connector stroke
+(setq *c-edge-text*   (list  60  66  78))   ; connector label text
 (setq *c-accent*      (list  54 123 245))   ; previews / carets
 (setq *c-status-bg*   (list  27  31  39))   ; status bar background
 (setq *c-status-fg*   (list 223 227 233))   ; status bar text

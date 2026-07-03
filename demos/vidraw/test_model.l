@@ -80,4 +80,17 @@
        (s (+ (* (* adx adx) 900) (* (* ady ady) 3600))))
   (check "ellipse-on-border" (and (>= s (- 3240000 360000)) (<= s (+ 3240000 360000)))))
 
+; ---- edges: labels are optional, round-trip through the accessors ----
+(check "edge-default-empty" (equal (edge-text (edge-make 1 1 2)) ""))
+(check "edge-make-text"     (equal (edge-text (edge-make-text 1 1 2 "yes")) "yes"))
+(check "edge-with-text"     (equal (edge-text (edge-with-text (edge-make 5 1 2) "no")) "no"))
+(check "edge-with-text-id"  (= (edge-id (edge-with-text (edge-make 5 1 2) "no")) 5))
+(check "edge-legacy-empty"  (equal (edge-text (list 'edge 9 1 2)) ""))  ; old 4-field edge
+(let ((es (list (edge-make 1 1 2) (edge-make 2 2 3))))
+  (check "find-edge"         (= (edge-id (find-edge es 2)) 2))
+  (check "find-edge-between" (= (edge-id (find-edge-between es 2 3)) 2))
+  (check "find-edge-between-dir" (null (find-edge-between es 3 2)))    ; direction matters
+  (let ((es2 (replace-edge es (edge-with-text (find-edge es 1) "hi"))))
+    (check "replace-edge" (equal (edge-text (find-edge es2 1)) "hi"))))
+
 (println (pack (list "PASS=" (str *pass*) " FAIL=" (str *fail*))))

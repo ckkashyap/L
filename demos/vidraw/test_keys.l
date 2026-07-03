@@ -52,14 +52,20 @@
 (handle-key "L" 1)
 (check "nudge-right" (= (node-x (find-node *nodes* 3)) (+ nx0 *nudge-step*)))
 
-; connect mode: from sel(3) to another, link
+; connect mode: from sel(3) to another, link -> then type the connector label
 (handle-key "C" 0)                        ; 'c'
 (check "connect-mode" (eq *mode* 'connect))
 (check "connect-from" (= *connect-from* 3))
 (check "connect-to-set" (not (null *connect-to*)))
 (setq ne0 (length *edges*))
-(handle-key "Return" 0)
+(handle-key "Return" 0)                   ; link, then drop into the edge's label
 (check "edge-added" (= (length *edges*) (+ ne0 1)))
+(check "edge-label-mode" (eq *mode* 'box))
+(setq leid *edit-id*)
+(handle-key "Y" 0) (handle-key "1" 0)     ; type "y1"
+(check "edge-label-draft" (equal (edge-text (find-edge *edges* leid)) "y1"))
+(handle-key "Return" 0)
+(check "edge-label-set" (equal (edge-text (find-edge *edges* leid)) "y1"))
 (check "back-normal" (eq *mode* 'normal))
 
 ; delete selected (3) removes node + its new edge
@@ -208,5 +214,44 @@
 ; an unknown id keeps the current selection and returns to NORMAL
 (setq *sel* 7) (handle-key "/" 0) (handle-key "9" 0) (handle-key "9" 0) (handle-key "Return" 0)
 (check "search-miss-keeps-sel" (= *sel* 7)) (check "search-miss-normal" (eq *mode* 'normal))
+
+; ---- '/' inside connect mode retargets the connection by node number ----
+(setq *mode* 'normal) (setq *connect-from* NIL) (setq *connect-to* NIL) (setq *msg* "")
+(setq *nodes* (list (node-make 60 -200 0 60 40 "A")
+                    (node-make 61    0 0 60 40 "B")
+                    (node-make 62  200 0 60 40 "C")))
+(setq *edges* NIL) (setq *sel* 60) (setq *next-id* 63) (setq *next-eid* 1) (setq *dirty* NIL)
+(handle-key "C" 0) (check "cs-connect" (eq *mode* 'connect))
+(handle-key "/" 0) (check "cs-search-mode" (eq *mode* 'search))
+(handle-key "6" 0) (handle-key "2" 0) (check "cs-buf" (equal *search-buf* "62"))
+(handle-key "Return" 0)
+(check "cs-retarget"     (= *connect-to* 62))
+(check "cs-back-connect" (eq *mode* 'connect))
+; an unknown id keeps the current target and stays in connect
+(handle-key "/" 0) (handle-key "9" 0) (handle-key "Return" 0)
+(check "cs-invalid-keeps"   (= *connect-to* 62))
+(check "cs-invalid-connect" (eq *mode* 'connect))
+; the connect-from id cannot be its own target
+(handle-key "/" 0) (handle-key "6" 0) (handle-key "0" 0) (handle-key "Return" 0)
+(check "cs-self-rejected" (= *connect-to* 62))
+; Escape out of search returns to connect (not normal)
+(handle-key "/" 0) (handle-key "Escape" 0) (check "cs-esc-connect" (eq *mode* 'connect))
+; commit -> links 60->62 and opens its label
+(handle-key "Return" 0)
+(check "cs-edge-made"       (= (length *edges*) 1))
+(check "cs-edge-label-mode" (eq *mode* 'box))
+(setq ceid *edit-id*)
+(handle-key "o" 0) (handle-key "k" 0)       ; "ok"
+(handle-key "Return" 0)
+(check "cs-edge-label"   (equal (edge-text (find-edge *edges* ceid)) "ok"))
+(check "cs-final-normal" (eq *mode* 'normal))
+; re-linking the same pair reopens the label instead of duplicating the edge
+(setq *sel* 60) (handle-key "C" 0) (setq *connect-to* 62) (handle-key "Return" 0)
+(check "cs-no-dup"          (= (length *edges*) 1))
+(check "cs-relabel-mode"    (eq *mode* 'box))
+(check "cs-relabel-same"    (= *edit-id* ceid))
+(handle-key "Escape" 0)                     ; Esc commits, keeping the current text
+(check "cs-relabel-kept"   (equal (edge-text (find-edge *edges* ceid)) "ok"))
+(check "cs-relabel-normal" (eq *mode* 'normal))
 
 (println (pack (list "PASS=" (str *pass*) " FAIL=" (str *fail*))))

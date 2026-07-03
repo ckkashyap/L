@@ -65,7 +65,7 @@
   (let ((id *next-id*))
     (setq *next-id* (+ *next-id* 1))
     (setq *nodes* (append *nodes* (list (node-make-shape id (- cx (/ w 2)) (- cy (/ h 2)) w h "" shape))))
-    (setq *sel* id) (setq *edit-id* id) (setq *draft* "")
+    (setq *sel* id) (setq *edit-id* id) (setq *edit-kind* 'node) (setq *draft* "")
     (setq *mode* 'box) (setq *dirty* T)))
 (de new-node ()
   (add-node-at (snap-val (s->wx (/ *win-w* 2)) *grid-base*)
@@ -88,9 +88,10 @@
   (when *sel*
     (let ((n (find-node *nodes* *sel*)))
       (when n
-        (setq *edit-id* *sel*) (setq *draft* (node-text n)) (setq *mode* 'box)))))
+        (setq *edit-kind* 'node) (setq *edit-id* *sel*) (setq *draft* (node-text n)) (setq *mode* 'box)))))
 
-(de label-apply ()
+; ---- label editing: works on a node (resizes to fit) or an edge (free text) ----
+(de node-label-apply ()
   (let ((n (find-node *nodes* *edit-id*)))
     (when n
       (let* ((shown (if (> (string-length *draft*) 0) *draft* "M"))
@@ -98,6 +99,11 @@
              (w  (max 90 (+ tw 34))))
         (setq *nodes* (replace-node *nodes*
           (node-make-shape *edit-id* (node-x n) (node-y n) w (node-h n) *draft* (node-shape n))))))))
+(de edge-label-apply ()
+  (let ((e (find-edge *edges* *edit-id*)))
+    (when e (setq *edges* (replace-edge *edges* (edge-with-text e *draft*))))))
+(de label-apply ()
+  (if (eq *edit-kind* 'edge) (edge-label-apply) (node-label-apply)))
 
 (de label-append (s) (setq *draft* (pack (list *draft* s))) (label-apply) (setq *dirty* T))
 (de label-backspace ()
@@ -105,7 +111,7 @@
     (setq *draft* (sub *draft* 0 (- (string-length *draft*) 1)))
     (label-apply) (setq *dirty* T)))
 (de commit-label ()
-  (label-apply) (setq *mode* 'normal) (setq *edit-id* NIL) (setq *dirty* T))
+  (label-apply) (setq *mode* 'normal) (setq *edit-id* NIL) (setq *edit-kind* 'node) (setq *dirty* T))
 
 (de delete-sel ()
   (when *sel*
@@ -161,11 +167,24 @@
   (let ((to (dir-pick *connect-to* *connect-from* axis dir)))
     (when to (setq *connect-to* to))))
 (de connect-cancel () (setq *mode* 'normal) (setq *connect-from* NIL) (setq *connect-to* NIL))
+; enter box mode to type an edge's label (reached right after linking).
+(de begin-edit-edge (eid)
+  (setq *connect-from* NIL) (setq *connect-to* NIL)
+  (setq *edit-kind* 'edge) (setq *edit-id* eid)
+  (setq *draft* (edge-text (find-edge *edges* eid)))
+  (setq *mode* 'box))
+; Link from->to, then immediately edit the connector's label. Re-linking an
+; existing from->to pair just re-opens its label (no duplicate edge).
 (de connect-commit ()
-  (when (and *connect-from* *connect-to* (not (= *connect-from* *connect-to*)))
-    (setq *edges* (append *edges* (list (edge-make *next-eid* *connect-from* *connect-to*))))
-    (setq *next-eid* (+ *next-eid* 1)) (setq *dirty* T))
-  (connect-cancel))
+  (if (and *connect-from* *connect-to* (not (= *connect-from* *connect-to*)))
+    (let ((existing (find-edge-between *edges* *connect-from* *connect-to*)))
+      (if existing
+        (begin-edit-edge (edge-id existing))
+        (let ((eid *next-eid*))
+          (setq *edges* (append *edges* (list (edge-make eid *connect-from* *connect-to*))))
+          (setq *next-eid* (+ *next-eid* 1)) (setq *dirty* T)
+          (begin-edit-edge eid))))
+    (connect-cancel)))
 
 ; ---- fit-all ----
 (de fit-all ()
@@ -214,7 +233,7 @@
     ((equal k "4") (set-shape 'parallelogram))
     ((equal k "5") (set-shape 'cylinder))
     ((equal k ":") (setq *mode* 'command) (setq *cmd-buf* ""))
-    ((equal k "/") (setq *mode* 'search) (setq *search-buf* ""))
+    ((equal k "/") (enter-search 'normal))
     ((equal k "g") (setq *grid-on* (not *grid-on*)))
     ((equal k "q") (setq *running* NIL))
     ((equal k "Escape") (setq *sel* NIL))
@@ -232,6 +251,7 @@
 (de key-connect (k)
   (cond
     ((equal k "Return") (connect-commit))
+    ((equal k "/") (enter-search 'connect))
     ((or (equal k "l") (equal k "Right")) (connect-nav 'x 1))
     ((or (equal k "h") (equal k "Left"))  (connect-nav 'x -1))
     ((or (equal k "j") (equal k "Down"))  (connect-nav 'y 1))
@@ -265,27 +285,32 @@
     ((= (string-length k) 1) (setq *cmd-buf* (pack (list *cmd-buf* k))))
     (T NIL)))
 
-; ---- search mode: jump to a node by its number ----
+; ---- search mode: type a node number to jump (normal) or retarget (connect) ----
+(de enter-search (from)
+  (setq *search-from* from) (setq *search-buf* "") (setq *mode* 'search))
 (de search-commit ()
-  (setq *mode* 'normal)
-  (let ((buf *search-buf*))
-    (setq *search-buf* "")
+  (let ((buf *search-buf*) (from *search-from*))
+    (setq *search-buf* "") (setq *mode* from)
     (when (> (string-length buf) 0)
       (let ((id (read-from-string buf)))
-        (cond
-          ((find-node *nodes* id)
-             (setq *sel* id) (center-on-node id)
-             (setq *msg* (pack (list "jumped to #" buf))))
-          (T (setq *msg* (pack (list "no node #" buf)))))))))
+        (if (eq from 'connect)
+          (cond                                   ; retarget the connection
+            ((and (find-node *nodes* id) (not (= id *connect-from*)))
+               (setq *connect-to* id) (setq *msg* (pack (list "target #" buf))))
+            (T (setq *msg* (pack (list "no target #" buf)))))
+          (cond                                   ; jump the selection + recenter
+            ((find-node *nodes* id)
+               (setq *sel* id) (center-on-node id) (setq *msg* (pack (list "jumped to #" buf))))
+            (T (setq *msg* (pack (list "no node #" buf))))))))))
 
 (de key-search (k)
   (cond
     ((equal k "Return") (search-commit))
-    ((equal k "Escape") (setq *search-buf* "") (setq *mode* 'normal))
+    ((equal k "Escape") (setq *search-buf* "") (setq *mode* *search-from*))
     ((equal k "Backspace")
        (if (> (string-length *search-buf*) 0)
          (setq *search-buf* (sub *search-buf* 0 (- (string-length *search-buf*) 1)))
-         (setq *mode* 'normal)))
+         (setq *mode* *search-from*)))
     ((member k (list "0" "1" "2" "3" "4" "5" "6" "7" "8" "9"))
        (setq *search-buf* (pack (list *search-buf* k))))
     (T NIL)))

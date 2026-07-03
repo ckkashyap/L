@@ -23,7 +23,7 @@
                    (if *sel* (pack (list "   " (shape-name (node-shape (find-node *nodes* *sel*))))) "")
                    (if *dirty* "   [+]" "")
                    (cond ((eq *mode* 'box)     "   -- type label, Enter to commit --")
-                         ((eq *mode* 'connect) "   -- hjkl/arrows pick  Tab cycle  Enter link  Esc cancel --")
+                         ((eq *mode* 'connect) "   -- hjkl/arrows pick  / by#  Tab cycle  Enter link+label  Esc --")
                          ((eq *mode* 'size)    "   -- hjkl resize  Enter/Esc done --")
                          ((eq *mode* 'normal)  "   -- hjkl move  aAoO add  1-5 shape  s size  c link  / find --")
                          (T "")))))))
@@ -50,6 +50,20 @@
 (de edge-selected (e)
   (and *sel* (or (= (edge-from e) *sel*) (= (edge-to e) *sel*))))
 
+; label chip centred on the connector midpoint; a filled pill keeps the text
+; readable where it crosses the line and the grid.
+(de draw-edge-label (e mx my)
+  (let ((txt (edge-text e)))
+    (when (> (string-length txt) 0)
+      (let* ((sz (sdl-text-size txt))
+             (tw (car sz)) (th (cdr sz))
+             (padx 5) (pady 2)
+             (bx (- mx (/ tw 2))) (by (- my (/ th 2))))
+        (setcol *c-node-fill*)
+        (sdl-aa-fill-rect (- bx padx) (- by pady) (+ tw (* padx 2)) (+ th (* pady 2)) 4)
+        (if (edge-selected e) (setcol *c-accent*) (setcol *c-edge-text*))
+        (sdl-text bx by txt)))))
+
 (de draw-edge (e)
   (let ((eps (edge-endpoints *nodes* e)))
     (when eps
@@ -58,7 +72,8 @@
              (bx (w->sx (pt-x pb))) (by (w->sy (pt-y pb))))
         (if (edge-selected e) (setcol *c-accent*) (setcol *c-edge*))
         (sdl-aa-line ax ay bx by 2)
-        (draw-arrowhead ax ay bx by)))))
+        (draw-arrowhead ax ay bx by)
+        (draw-edge-label e (/ (+ ax bx) 2) (/ (+ ay by) 2))))))
 
 (de draw-label (txt sx sy sw sh)
   (when (> (string-length txt) 0)

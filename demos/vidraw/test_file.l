@@ -19,7 +19,7 @@
                     (node-make 2 150 -130 130 50 "eval")
                     (node-make 3 170 70 130 50 "print")
                     (node-make 4 -110 160 130 50 "loop")))
-(setq *edges* (list (edge-make 1 1 2) (edge-make 2 2 3) (edge-make 3 3 4) (edge-make 4 4 1)))
+(setq *edges* (list (edge-make-text 1 1 2 "step") (edge-make 2 2 3) (edge-make 3 3 4) (edge-make 4 4 1)))
 (setq *next-id* 5) (setq *next-eid* 5) (setq *sel* 1)
 
 (setq P "_vidraw_roundtrip.l")
@@ -35,6 +35,8 @@
 (check "camx-restored"  (= *cam-x* -37))
 (check "camy-restored"  (= *cam-y* 88))
 (check "text-roundtrip" (equal (node-text (find-node *nodes* 2)) "eval"))
+(check "edge-label-roundtrip" (equal (edge-text (find-edge *edges* 1)) "step"))
+(check "edge-empty-roundtrip" (equal (edge-text (find-edge *edges* 2)) ""))
 (check "nextid-recomputed"  (= *next-id* 5))
 (check "nexteid-recomputed" (= *next-eid* 5))
 
