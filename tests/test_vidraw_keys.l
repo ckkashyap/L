@@ -258,4 +258,6 @@
 (check "cs-relabel-kept"   (equal (edge-text (find-edge *edges* ceid)) "ok"))
 (check "cs-relabel-normal" (eq *mode* 'normal))
 
-(println (pack (list "PASS=" (str *pass*) " FAIL=" (str *fail*))))
+(if (= *fail* 0)
+  (println "ALL TESTS PASSED")
+  (prog (println (pack (list "FAILED " (str *fail*) " of " (str (+ *pass* *fail*))))) (quit 1)))

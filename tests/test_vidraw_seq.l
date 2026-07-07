@@ -1,4 +1,4 @@
-; demos/vidraw/test_seq.l -- headless assertions for the sequence-diagram layer.
+; tests/test_vidraw_seq.l -- headless assertions for the sequence-diagram layer.
 ; Pure model/geometry + the sequence key ops; no window required.
 
 (load "lib/string.l")
@@ -219,7 +219,7 @@
 ; ---- persistence round-trip (doc kind + participants + messages) ----
 (seed-seq)
 (setq *cam-x* -20) (setq *cam-y* 10) (setq *zoom* 120)
-(setq PP "_vidraw_seq.l")
+(setq PP "build/_vidraw_seq.l")
 (check "seq-save" (save-model PP))
 (setq *participants* NIL) (setq *messages* NIL) (setq *doc* 'free)
 (load-form (read-model PP))
@@ -231,4 +231,6 @@
 (check "seq-nextaid" (= *next-aid* 4))
 (check "seq-nextmid" (= *next-mid* 4))
 
-(println (pack (list "PASS=" (str *pass*) " FAIL=" (str *fail*))))
+(if (= *fail* 0)
+  (println "ALL TESTS PASSED")
+  (prog (println (pack (list "FAILED " (str *fail*) " of " (str (+ *pass* *fail*))))) (quit 1)))

@@ -93,4 +93,6 @@
   (let ((es2 (replace-edge es (edge-with-text (find-edge es 1) "hi"))))
     (check "replace-edge" (equal (edge-text (find-edge es2 1)) "hi"))))
 
-(println (pack (list "PASS=" (str *pass*) " FAIL=" (str *fail*))))
+(if (= *fail* 0)
+  (println "ALL TESTS PASSED")
+  (prog (println (pack (list "FAILED " (str *fail*) " of " (str (+ *pass* *fail*))))) (quit 1)))

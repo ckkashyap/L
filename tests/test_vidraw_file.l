@@ -25,7 +25,7 @@
 (setq *edges* (list (edge-make-text 1 1 2 "step") (edge-make 2 2 3) (edge-make 3 3 4) (edge-make 4 4 1)))
 (setq *next-id* 5) (setq *next-eid* 5) (setq *sel* 1)
 
-(setq P "_vidraw_roundtrip.l")
+(setq P "build/_vidraw_roundtrip.l")
 (check "save-ok" (save-model P))
 (check "file-exists" (file-exists? P))
 
@@ -45,16 +45,18 @@
 
 ; via the command line
 (setq *dirty* T)
-(cmd-exec "w _vidraw_cmd.l")
-(check "cmd-w-file"  (file-exists? "_vidraw_cmd.l"))
+(cmd-exec "w build/_vidraw_cmd.l")
+(check "cmd-w-file"  (file-exists? "build/_vidraw_cmd.l"))
 (check "cmd-w-clean" (null *dirty*))
-(check "cmd-w-name"  (equal *filename* "_vidraw_cmd.l"))
+(check "cmd-w-name"  (equal *filename* "build/_vidraw_cmd.l"))
 
 (setq g0 *grid-on*) (cmd-exec "grid") (check "cmd-grid-toggle" (not (eq g0 *grid-on*)))
 (cmd-exec "bogus") (check "cmd-unknown-msg" (contains? *msg* "not a command"))
 
-(setq *nodes* NIL) (cmd-exec "e _vidraw_cmd.l") (check "cmd-e-reload" (= (length *nodes*) 4))
+(setq *nodes* NIL) (cmd-exec "e build/_vidraw_cmd.l") (check "cmd-e-reload" (= (length *nodes*) 4))
 
 (setq *dirty* NIL) (cmd-exec "q") (check "cmd-q-quits" (null *running*))
 
-(println (pack (list "PASS=" (str *pass*) " FAIL=" (str *fail*))))
+(if (= *fail* 0)
+  (println "ALL TESTS PASSED")
+  (prog (println (pack (list "FAILED " (str *fail*) " of " (str (+ *pass* *fail*))))) (quit 1)))
