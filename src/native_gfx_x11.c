@@ -206,10 +206,18 @@ static Val prim_sdl_present(Val args, Val env) {
                                    ZPixmap, 0, (char *)g_pixels,
                                    (unsigned)g_w, (unsigned)g_h, 32, g_w * 4);
         if (img) {
-            XPutImage(g_dpy, g_win, g_gc, img, 0, 0, 0, 0,
+            /* Compose into the backing pixmap first, then copy to the window.
+             * Writing straight to g_win loses the frame if the window is not
+             * mapped yet (e.g. the very first present at startup); routing
+             * through g_back means the Expose handler can always repaint the
+             * latest frame, so the window shows content immediately without
+             * waiting for a keypress. */
+            XPutImage(g_dpy, g_back, g_gc, img, 0, 0, 0, 0,
                       (unsigned)g_w, (unsigned)g_h);
             img->data = NULL;
             XDestroyImage(img);
+            XCopyArea(g_dpy, g_back, g_win, g_gc, 0, 0,
+                      (unsigned)g_w, (unsigned)g_h, 0, 0);
         }
         XFlush(g_dpy);
         return NIL_VAL;
