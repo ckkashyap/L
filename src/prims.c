@@ -2436,6 +2436,19 @@ static Val prim_time_ms(Val args, Val env)
 #endif
 }
 
+/* (gc) -- force a full garbage collection now and return the number of
+ * live cells remaining.  The allocator normally prefers extending the
+ * committed heap over collecting (it only GCs once the pool is exhausted),
+ * which lets long-running render loops climb to the heap ceiling and stay
+ * there.  Calling (gc) once per frame keeps the working set bounded. */
+static Val prim_gc(Val args, Val env)
+{
+    (void)args; (void)env;
+    extern void gc_collect(void);
+    gc_collect();
+    return MAKE_INT((int32_t)(g_n_cells_used & 0x7FFFFFFF));
+}
+
 /* =========================================================================
  * K.  Sort, maxi, mini
  * ===================================================================== */
@@ -3487,6 +3500,7 @@ void prims_init(void)
     prim_register("load",       prim_load,      1,  1);
     prim_register("eval",       prim_eval,      1,  1);
     prim_register("time",       prim_time_ms,   0,  0);
+    prim_register("gc",         prim_gc,        0,  0);
     prim_register("date",       prim_date,      0,  1);
     prim_register("clock",      prim_clock,     0,  1);
     prim_register("usec",       prim_usec,      0,  0);

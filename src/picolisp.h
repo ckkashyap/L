@@ -158,7 +158,7 @@ typedef uint64_t Val;
 /* =========================================================================
  * 6.  Heap / cell pool
  * ===================================================================== */
-#define CELL_POOL_SIZE (32 * 1024 * 1024)  /* 32 M cons cells (~512 MB)  */
+#define CELL_POOL_SIZE (32 * 1024 * 1024)  /* 32 M cons cells (~768 MB reserved) */
 
 typedef struct {
     Val     car;
@@ -167,7 +167,7 @@ typedef struct {
     uint8_t _pad[7];
 } Cell;
 
-extern Cell     g_cells[CELL_POOL_SIZE];
+extern Cell    *g_cells;
 extern uint32_t g_free_head;
 extern uint32_t g_n_cells_used;
 extern uint32_t g_cells_committed; /* how many cells have been initialized */

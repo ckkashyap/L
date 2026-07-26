@@ -14,11 +14,12 @@ The entire interpreter fits in ~12,000 lines of C.
 - **Persistent data structures** — HAMT hash maps (O(log₃₂ n)), 32-way trie vectors (Clojure-style).
 - **Destructuring bind** — Nested patterns in `let`, `let*`, `lambda`, and `de`.
 - **Native I/O** — Built-in event loop (poll/WSAPoll), TCP, timers, HTTP server, WebSocket, subprocess spawning.
-- **Native 2D graphics** — Win32 GDI on Windows, Xlib on Linux. Built-in TTF rasterizer with 4× supersampled antialiasing.
+- **Native 2D graphics** — Win32 GDI on Windows, Xlib on Linux. Built-in TTF rasterizer with 4× supersampled antialiasing, plus a shared pure-C antialiased vector rasterizer (`sdl-aa-*`) that renders pixel-identically on both backends.
 - **Native audio** — WASAPI (Windows) / ALSA (Linux). 32-voice mixer, 20ms latency, ahead-of-time beat scheduling.
 - **TinyGL** — Optional software-rendered OpenGL 1.x for 3D demos.
 - **FFI** — Call C libraries via `native`. x64 ABI caller on Windows, libffi on POSIX.
 - **Vi editor** — A built-in vi clone with graphical mode (`vi --gfx`).
+- **vidraw** — A modal "Figma meets vi" infinite-canvas diagramming demo (`demos/32-vidraw.l`).
 
 ## Quick Start
 
@@ -78,6 +79,7 @@ build/l demos/28-livecode.l  # live coding with audio
 | 16–18 | algo/coro | Algorithms with coroutines |
 | 24 | vi | Built-in vi editor |
 | 28–29 | livecode | Live coding with real-time audio |
+| 32 | vidraw | Modal "Figma meets vi" diagramming — antialiased boxes/connectors, pure C |
 
 ## Testing
 

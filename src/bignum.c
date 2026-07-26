@@ -874,8 +874,11 @@ void gc_clear_bignum_marks(void)
 
 void gc_mark_bignums(void)
 {
-    /* Walk all marked cons cells */
-    for (uint32_t i = 0; i < CELL_POOL_SIZE; i++) {
+    /* Walk all marked cons cells.  Only [0, g_cells_committed) can ever have
+     * been allocated and thus marked; scanning the full CELL_POOL_SIZE here
+     * would touch every page of the multi-hundred-MB cons pool on every GC,
+     * forcing the entire reserve resident (huge RSS, slow collections). */
+    for (uint32_t i = 0; i < g_cells_committed; i++) {
         if (g_cells[i].mark) {
             MARK_BF(g_cells[i].car);
             MARK_BF(g_cells[i].cdr);

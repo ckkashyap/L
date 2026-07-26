@@ -3,6 +3,7 @@
 #include "picolisp.h"
 #include "native_gfx.h"
 #include "ttf.h"
+#include "gfx_raster.h"
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -26,6 +27,19 @@ static int       g_w      = 0, g_h = 0;
 static uint32_t  g_color  = 0;  /* current draw color (XRGB) */
 static uint32_t *g_pixels = NULL;  /* for tgl-present; NULL when not needed */
 static Atom      g_wm_delete_window = 0;  /* WM_DELETE_WINDOW atom for close-button */
+static int       g_canvas = 0;     /* (sdl-canvas-mode) -- compose in g_pixels */
+
+/* Build an RbSurface over the CPU buffer; allocate it on first use. Returns 0
+ * unless canvas mode is active. Used to route clear/fill/text into the shared
+ * pure-C rasterizer so X11 output matches Win32 exactly. */
+static int x11_canvas_surface(RbSurface *s) {
+    if (!g_canvas) return 0;
+    if (!g_pixels)
+        g_pixels = (uint32_t *)calloc((size_t)g_w * (size_t)g_h, 4);
+    if (!g_pixels) return 0;
+    s->px = g_pixels; s->w = g_w; s->h = g_h; s->stride = g_w;
+    return 1;
+}
 
 /* =========================================================================
  * Global font state
@@ -158,15 +172,56 @@ static Val prim_sdl_color(Val args, Val env) {
 static Val prim_sdl_clear(Val args, Val env) {
     (void)args; (void)env;
     if (!g_dpy) return NIL_VAL;
+    RbSurface s;
+    if (x11_canvas_surface(&s)) {
+        rb_clear(&s, (int)((g_color >> 16) & 0xFF),
+                     (int)((g_color >> 8) & 0xFF),
+                     (int)(g_color & 0xFF));
+        return NIL_VAL;
+    }
     XFillRectangle(g_dpy, g_back, g_gc, 0, 0,
                    (unsigned)g_w, (unsigned)g_h);
     return NIL_VAL;
 }
 
-/* (sdl-present) -- blit backing pixmap to window */
+/* (sdl-canvas-mode on) -- compose the whole frame in the CPU buffer (pure C),
+ * so clear/fill/text and the sdl-aa-* primitives all write g_pixels and present
+ * blits it. Makes X11 output pixel-identical to Win32. */
+static Val prim_sdl_canvas_mode(Val args, Val env) {
+    (void)env;
+    g_canvas = !IS_NIL(CAR(args));
+    if (g_canvas && !g_pixels && g_w > 0 && g_h > 0)
+        g_pixels = (uint32_t *)calloc((size_t)g_w * (size_t)g_h, 4);
+    return CAR(args);
+}
+
+/* (sdl-present) -- blit backing pixmap (or CPU buffer) to window */
 static Val prim_sdl_present(Val args, Val env) {
     (void)args; (void)env;
     if (!g_dpy) return NIL_VAL;
+    if (g_canvas && g_pixels) {
+        int scr = DefaultScreen(g_dpy);
+        XImage *img = XCreateImage(g_dpy, DefaultVisual(g_dpy, scr),
+                                   (unsigned)DefaultDepth(g_dpy, scr),
+                                   ZPixmap, 0, (char *)g_pixels,
+                                   (unsigned)g_w, (unsigned)g_h, 32, g_w * 4);
+        if (img) {
+            /* Compose into the backing pixmap first, then copy to the window.
+             * Writing straight to g_win loses the frame if the window is not
+             * mapped yet (e.g. the very first present at startup); routing
+             * through g_back means the Expose handler can always repaint the
+             * latest frame, so the window shows content immediately without
+             * waiting for a keypress. */
+            XPutImage(g_dpy, g_back, g_gc, img, 0, 0, 0, 0,
+                      (unsigned)g_w, (unsigned)g_h);
+            img->data = NULL;
+            XDestroyImage(img);
+            XCopyArea(g_dpy, g_back, g_win, g_gc, 0, 0,
+                      (unsigned)g_w, (unsigned)g_h, 0, 0);
+        }
+        XFlush(g_dpy);
+        return NIL_VAL;
+    }
     XCopyArea(g_dpy, g_back, g_win, g_gc, 0, 0,
               (unsigned)g_w, (unsigned)g_h, 0, 0);
     XFlush(g_dpy);
@@ -207,10 +262,18 @@ static Val prim_sdl_rect(Val args, Val env) {
 static Val prim_sdl_fill(Val args, Val env) {
     (void)env;
     if (!g_dpy) return NIL_VAL;
+    int x = INT_VAL(CAR(args)), y = INT_VAL(CADR(args));
+    int w = INT_VAL(CADDR(args)), h = INT_VAL(CAR(CDDDR(args)));
+    RbSurface s;
+    if (x11_canvas_surface(&s)) {
+        rb_fill_rect(&s, x, y, w, h,
+                     (int)((g_color >> 16) & 0xFF),
+                     (int)((g_color >> 8) & 0xFF),
+                     (int)(g_color & 0xFF));
+        return NIL_VAL;
+    }
     XFillRectangle(g_dpy, g_back, g_gc,
-                   INT_VAL(CAR(args)),   INT_VAL(CADR(args)),
-                   (unsigned)INT_VAL(CADDR(args)),
-                   (unsigned)INT_VAL(CAR(CDDDR(args))));
+                   x, y, (unsigned)w, (unsigned)h);
     return NIL_VAL;
 }
 
@@ -556,8 +619,15 @@ static Val prim_sdl_text(Val args, Val env) {
     const char *text = str_ptr(STR_IDX(CADDR(args)));
     if (!text) return NIL_VAL;
 
-    TtfFont *font    = g_fonts[0];
-    int      ptsize  = g_font_sizes[0];
+    /* Optional 4th arg: font index (defaults to 0). */
+    int fi = 0;
+    Val fv = CDR(CDR(CDR(args)));
+    if (IS_CONS(fv) && IS_INT(CAR(fv))) {
+        int v = INT_VAL(CAR(fv));
+        if (v >= 0 && v < g_font_count) fi = v;
+    }
+    TtfFont *font    = g_fonts[fi];
+    int      ptsize  = g_font_sizes[fi];
 
     /* Extract current foreground color components */
     int fr = (int)((g_color >> 16) & 0xFF);
@@ -570,6 +640,9 @@ static Val prim_sdl_text(Val args, Val env) {
     int pen_x = px;
     int pen_y = py + asc;  /* baseline */
 
+    RbSurface surf;
+    int to_buf = x11_canvas_surface(&surf);
+
     for (const char *p = text; *p; p++) {
         uint32_t cp = (uint8_t)*p;
         int bw = 0, bh = 0, xoff = 0, yoff = 0;
@@ -581,12 +654,17 @@ static Val prim_sdl_text(Val args, Val env) {
                     if (a == 0) continue;
                     int dx = pen_x + xoff + col;
                     int dy = pen_y + yoff + row;
-                    /* Alpha-blend formula from spec */
-                    uint32_t blended = (uint32_t)((((fr * a) >> 8) << 16) |
-                                                  (((fg * a) >> 8) <<  8) |
-                                                   ((fb * a) >> 8));
-                    XSetForeground(g_dpy, g_gc, (unsigned long)blended);
-                    XDrawPoint(g_dpy, g_back, g_gc, dx, dy);
+                    if (to_buf) {
+                        /* Pure-C src-over blend into the CPU buffer (matches Win32). */
+                        rb_blend_px(&surf, dx, dy, fr, fg, fb, (double)a / 255.0);
+                    } else {
+                        /* Alpha-blend formula from spec */
+                        uint32_t blended = (uint32_t)((((fr * a) >> 8) << 16) |
+                                                      (((fg * a) >> 8) <<  8) |
+                                                       ((fb * a) >> 8));
+                        XSetForeground(g_dpy, g_gc, (unsigned long)blended);
+                        XDrawPoint(g_dpy, g_back, g_gc, dx, dy);
+                    }
                 }
             }
             free(bmp);
@@ -598,13 +676,19 @@ static Val prim_sdl_text(Val args, Val env) {
     return NIL_VAL;
 }
 
-/* (sdl-text-size "string") → (w . h) */
+/* (sdl-text-size "string" [fontidx]) → (w . h) */
 static Val prim_sdl_text_size(Val args, Val env) {
     (void)env;
     if (g_font_count == 0) return pl_cons(MAKE_INT(0), MAKE_INT(0));
     const char *text = str_ptr(STR_IDX(CAR(args)));
-    TtfFont *font   = g_fonts[0];
-    int      ptsize = g_font_sizes[0];
+    int fi = 0;
+    Val fv = CDR(args);
+    if (IS_CONS(fv) && IS_INT(CAR(fv))) {
+        int v = INT_VAL(CAR(fv));
+        if (v >= 0 && v < g_font_count) fi = v;
+    }
+    TtfFont *font   = g_fonts[fi];
+    int      ptsize = g_font_sizes[fi];
 
     int w = 0;
     if (text) {
@@ -1203,6 +1287,18 @@ uint32_t *gfx_get_offscreen_pixels(int *w, int *h, int *stride_bytes) {
     return g_pixels;
 }
 
+/* Current draw colour as RGB (g_color is XRGB = 0x00RRGGBB). */
+void gfx_current_rgb(int *r, int *g, int *b) {
+    if (r) *r = (int)((g_color >> 16) & 0xFF);
+    if (g) *g = (int)((g_color >> 8) & 0xFF);
+    if (b) *b = (int)(g_color & 0xFF);
+}
+
+/* The X11 2D path draws straight to the server pixmap, so the shared raster
+ * module (which writes the CPU buffer) needs no native flush here. */
+void gfx_flush_native(void) {
+}
+
 void gfx_mark_pixels_dirty(void) {
     if (!g_dpy || !g_pixels) return;
     int scr = DefaultScreen(g_dpy);
@@ -1236,6 +1332,7 @@ void gfx_prims_register(void) {
     prim_register("sdl-color",       prim_sdl_color,       3, 3);
     prim_register("sdl-clear",       prim_sdl_clear,       0, 0);
     prim_register("sdl-present",     prim_sdl_present,     0, 0);
+    prim_register("sdl-canvas-mode", prim_sdl_canvas_mode, 1, 1);
     prim_register("sdl-point",       prim_sdl_point,       2, 2);
     prim_register("sdl-line",        prim_sdl_line,        4, 4);
     prim_register("sdl-rect",        prim_sdl_rect,        4, 4);
@@ -1249,8 +1346,9 @@ void gfx_prims_register(void) {
     prim_register("sdl-poll",        prim_sdl_poll,        0, 0);
     prim_register("sdl-wait-event",  prim_sdl_wait_event,  0, 0);
     prim_register("sdl-font-load",   prim_sdl_font_load,   2, 2);
-    prim_register("sdl-text",        prim_sdl_text,        3, 3);
-    prim_register("sdl-text-size",   prim_sdl_text_size,   1, 1);
+    prim_register("sdl-text",        prim_sdl_text,        3, 4);
+    prim_register("sdl-text-size",   prim_sdl_text_size,   1, 2);
+    gfx_raster_register();   /* sdl-aa-* antialiased primitives (shared C) */
     prim_register("audio-init",        prim_audio_init,        0, 0);
     prim_register("audio-tone",        prim_audio_tone,        3, 4);
     prim_register("audio-drums",       prim_audio_drums,       2, 2);
