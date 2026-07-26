@@ -1334,6 +1334,114 @@ static Val prim_sample_play(Val args, Val env) {
     return T_VAL;
 }
 
+/* (sample-frames 'name) -> total frame count of a loaded sample, or NIL. */
+static Val prim_sample_frames(Val args, Val env) {
+    (void)env;
+    if (!IS_SYM(CAR(args))) return NIL_VAL;
+    int slot = sample_find(sym_name(SYM_IDX(CAR(args))));
+    if (slot < 0) return NIL_VAL;
+    return MAKE_INT(g_samples[slot].frames);
+}
+
+/* (sample-peaks 'name nbuckets [start-frame end-frame])
+ * -> list of nbuckets ints (0..1000): peak |amplitude| per bucket over the
+ *    half-open frame range [start,end) (defaults to the whole sample).
+ *    Drives waveform rendering without exposing raw PCM to L. */
+static Val prim_sample_peaks(Val args, Val env) {
+    (void)env;
+    if (!IS_SYM(CAR(args)) || !IS_INT(CADR(args))) return NIL_VAL;
+    int slot = sample_find(sym_name(SYM_IDX(CAR(args))));
+    if (slot < 0) return NIL_VAL;
+    SampleSlot *ss = &g_samples[slot];
+    int nb = INT_VAL(CADR(args));
+    if (nb <= 0) return NIL_VAL;
+    int total = ss->frames;
+    int s = 0, e = total;
+    if (IS_CONS(CDDR(args)) && IS_INT(CADDR(args))) {
+        s = INT_VAL(CADDR(args));
+        if (IS_CONS(CDDDR(args)) && IS_INT(CAR(CDDDR(args))))
+            e = INT_VAL(CAR(CDDDR(args)));
+    }
+    if (s < 0) s = 0;
+    if (e > total) e = total;
+    if (e < s) e = s;
+    int span = e - s;
+
+    /* Build back-to-front so the list reads bucket 0..nb-1 left-to-right.
+     * Only pl_cons allocates (MAKE_INT is immediate), so a single rooted
+     * accumulator suffices to survive GC across the loop. */
+    Val list = NIL_VAL;
+    PUSH_ROOT(list);
+    for (int b = nb - 1; b >= 0; b--) {
+        int b0 = s + (int)((int64_t)b * span / nb);
+        int b1 = s + (int)((int64_t)(b + 1) * span / nb);
+        if (b1 > e) b1 = e;
+        float peak = 0.0f;
+        for (int i = b0; i < b1; i++) {
+            float l = fabsf(ss->pcm[i * 2]);
+            float r = fabsf(ss->pcm[i * 2 + 1]);
+            float a = l > r ? l : r;
+            if (a > peak) peak = a;
+        }
+        int pv = (int)(peak * 1000.0f + 0.5f);
+        if (pv > 1000) pv = 1000;
+        if (pv < 0) pv = 0;
+        list = pl_cons(MAKE_INT(pv), list);
+        g_gc_roots[g_gc_root_top - 1] = list;
+    }
+    POP_ROOT();
+    return list;
+}
+
+/* (sample-slice 'src 'dst start-ms end-ms)
+ * -> copy the half-open time range [start,end) of src into a new sample slot
+ *    named dst (F32 stereo). Overwrites dst if it already exists. Used to make
+ *    a section loop seamlessly by re-scheduling dst via audio-at. Returns T/NIL.
+ *    NB: callers must ensure no voice is currently playing dst (stop audio
+ *    before re-slicing) as this frees any previous dst PCM. */
+static Val prim_sample_slice(Val args, Val env) {
+    (void)env;
+    if (!IS_SYM(CAR(args)) || !IS_SYM(CADR(args)) ||
+        !IS_INT(CADDR(args)) || !IS_CONS(CDDDR(args)) || !IS_INT(CAR(CDDDR(args))))
+        return NIL_VAL;
+    const char *src = sym_name(SYM_IDX(CAR(args)));
+    const char *dst = sym_name(SYM_IDX(CADR(args)));
+    int start_ms = INT_VAL(CADDR(args));
+    int end_ms   = INT_VAL(CAR(CDDDR(args)));
+
+    int sslot = sample_find(src);
+    if (sslot < 0) return NIL_VAL;
+    SampleSlot *ssrc = &g_samples[sslot];
+    int total = ssrc->frames;
+    int s = (int)((int64_t)start_ms * AUDIO_SR / 1000);
+    int e = (int)((int64_t)end_ms   * AUDIO_SR / 1000);
+    if (s < 0) s = 0;
+    if (e > total) e = total;
+    if (e < s) e = s;
+    int n = e - s;
+    if (n <= 0) n = 1;
+
+    float *pcm = (float *)malloc((size_t)n * AUDIO_CH * sizeof(float));
+    if (!pcm) return NIL_VAL;
+    if (e > s)
+        memcpy(pcm, ssrc->pcm + (size_t)s * AUDIO_CH,
+               (size_t)n * AUDIO_CH * sizeof(float));
+    else
+        memset(pcm, 0, (size_t)n * AUDIO_CH * sizeof(float));
+
+    int dslot = sample_find(dst);
+    if (dslot < 0) {
+        if (g_sample_count >= MAX_SAMPLES) { free(pcm); return NIL_VAL; }
+        dslot = g_sample_count++;
+    } else {
+        free(g_samples[dslot].pcm);
+    }
+    snprintf(g_samples[dslot].name, sizeof(g_samples[dslot].name), "%s", dst);
+    g_samples[dslot].pcm    = pcm;
+    g_samples[dslot].frames = n;
+    return T_VAL;
+}
+
 /* =========================================================================
  * TinyGL interface
  * ===================================================================== */
@@ -1403,4 +1511,7 @@ void gfx_prims_register(void) {
     prim_register("sample-flush",   prim_sample_flush,    0, 0);
     prim_register("audio-time",     prim_audio_time,      0, 0);
     prim_register("audio-at",       prim_audio_at,        2, 3);
+    prim_register("sample-frames",  prim_sample_frames,   1, 1);
+    prim_register("sample-peaks",   prim_sample_peaks,    2, 4);
+    prim_register("sample-slice",   prim_sample_slice,    4, 4);
 }

@@ -20,6 +20,7 @@ The entire interpreter fits in ~12,000 lines of C.
 - **FFI** — Call C libraries via `native`. x64 ABI caller on Windows, libffi on POSIX.
 - **Vi editor** — A built-in vi clone with graphical mode (`vi --gfx`).
 - **vidraw** — A modal "Figma meets vi" infinite-canvas diagramming demo (`demos/32-vidraw.l`).
+- **vinotes** — A keyboard-first, by-ear music-transcription demo: load a WAV, loop a section, and figure the melody on a synced step grid (`demos/33-vinotes.l`).
 
 ## Quick Start
 
@@ -80,6 +81,7 @@ build/l demos/28-livecode.l  # live coding with audio
 | 24 | vi | Built-in vi editor |
 | 28–29 | livecode | Live coding with real-time audio |
 | 32 | vidraw | Modal "Figma meets vi" diagramming — antialiased boxes/connectors, pure C |
+| 33 | vinotes | By-ear music transcription — WAV waveform, looping section, synced note grid |
 
 ## Testing
 
