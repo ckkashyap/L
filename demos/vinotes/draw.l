@@ -1,7 +1,9 @@
 ; demos/vinotes/draw.l -- compose one frame: waveform timeline (with selection
 ; and playhead), the piano-roll step grid (with note names), and the status bar.
 
-(de tl-x (ms) (+ *tl-x* (/ (* ms *tl-w*) (max 1 *dur-ms*))))
+(de tl-x (ms) (+ *tl-x* (/ (* (- ms *view-s*) *tl-w*) (max 1 (- *view-e* *view-s*)))))
+(de tl-clampx (x) (vn-clamp x *tl-x* (+ *tl-x* *tl-w*)))
+(de in-view (ms) (and (>= ms *view-s*) (<= ms *view-e*)))
 
 ; ---- waveform timeline ----
 (de draw-wave ()
@@ -12,7 +14,7 @@
       (let* ((p (car lst))
              (bh (/ (* p half) 1000))
              (x (+ *tl-x* (* i colw)))
-             (bt (/ (* i *dur-ms*) *wave-buckets*))
+             (bt (+ *view-s* (/ (* i (- *view-e* *view-s*)) *wave-buckets*)))
              (insel (and (>= bt *sel-s*) (< bt *sel-e*))))
         (when (> bh 0)
           (setcol (if insel *c-wave-sel* *c-wave*))
@@ -22,20 +24,25 @@
 
 (de draw-timeline ()
   (setcol *c-panel*) (sdl-fill *tl-x* *tl-y* *tl-w* *tl-h*)
-  (let ((xs (tl-x *sel-s*)) (xe (tl-x *sel-e*)))
-    (setcol *c-sel-bg*) (sdl-fill xs *tl-y* (max 1 (- xe xs)) *tl-h*)
-    (setcol *c-line*)   (sdl-fill *tl-x* *tl-yc* *tl-w* 1)
+  (let ((xs (tl-clampx (tl-x *sel-s*))) (xe (tl-clampx (tl-x *sel-e*))))
+    (when (> xe xs)
+      (setcol *c-sel-bg*) (sdl-fill xs *tl-y* (- xe xs) *tl-h*))
+    (setcol *c-line*) (sdl-fill *tl-x* *tl-yc* *tl-w* 1)
     (draw-wave)
     (setcol *c-accent*)
-    (sdl-aa-fill-rect (- xs 1) *tl-y* 2 *tl-h* 0)
-    (sdl-aa-fill-rect (- xe 1) *tl-y* 2 *tl-h* 0)
+    (when (in-view *sel-s*) (sdl-aa-fill-rect (- (tl-x *sel-s*) 1) *tl-y* 2 *tl-h* 0))
+    (when (in-view *sel-e*) (sdl-aa-fill-rect (- (tl-x *sel-e*) 1) *tl-y* 2 *tl-h* 0))
     (when *playing*
-      (let ((px (tl-x (+ *sel-s* *play-phase*))))
-        (setcol *c-playhead*) (sdl-aa-fill-rect (- px 1) *tl-y* 2 *tl-h* 0))))
+      (let ((phms (+ *sel-s* *play-phase*)))
+        (when (in-view phms)
+          (setcol *c-playhead*) (sdl-aa-fill-rect (- (tl-x phms) 1) *tl-y* 2 *tl-h* 0)))))
   (setcol *c-dim*)
   (sdl-text *tl-x* 32
-    (pack (list "waveform   section " (ms->tm *sel-s*) " - " (ms->tm *sel-e*)
-                "   (" (str (- *sel-e* *sel-s*)) " ms)"))
+    (pack (list "waveform   loop " (ms->tm *sel-s*) " - " (ms->tm *sel-e*)
+                " (" (str (- *sel-e* *sel-s*)) " ms)"
+                (if (< (view-span) *dur-ms*)
+                  (pack (list "    " (zoom-msg)))
+                  "")))
     *small-font*))
 
 ; ---- piano-roll grid ----
@@ -101,7 +108,7 @@
 (de help-line ()
   (cond
     ((eq *mode* 'timeline)
-     "h/l move start   H/L move end (or shift+arrows)   Space audition   Tab->grid   :w save")
+     "h/l loop start   H/L loop end   +/- zoom   z frame-loop   0 full   Space play   Tab->grid   :w save")
     ((eq *mode* 'grid)
      "z s x d c v g b h n j m , notes   . rest   <-/-> cursor   [ ] octave   - = steps   Space play   Tab->timeline")
     (T "commands:  :w [f]  :e f  :open f.wav  :steps N  :q")))

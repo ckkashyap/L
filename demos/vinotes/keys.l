@@ -30,6 +30,10 @@
     ((equal tok "L") (sel-move-end *sel-step*))
     ((equal key "Left")  (if shift (sel-move-end (- 0 *sel-step*)) (sel-move-start (- 0 *sel-step*))))
     ((equal key "Right") (if shift (sel-move-end *sel-step*) (sel-move-start *sel-step*)))
+    ((or (equal tok "+") (equal tok "=")) (zoom-in)  (setq *msg* (zoom-msg)))
+    ((or (equal tok "-") (equal tok "_")) (zoom-out) (setq *msg* (zoom-msg)))
+    ((equal tok "z") (zoom-sel) (setq *msg* (zoom-msg)))
+    ((equal tok "0") (zoom-fit) (setq *msg* "zoom: full file"))
     ((equal key "Return") (setq *mode* 'grid) (setq *msg* "grid mode"))
     (T NIL)))
 
